@@ -498,6 +498,19 @@
 	border-radius: var(--vscode-cornerRadius-small);
 }
 
+/* Stripes start on the first row: even rows are shaded and odd rows are clear. */
+.automations-modal-table .monaco-table .monaco-list-row[data-parity=odd]:not(.focused):not(.selected):not(:hover) .monaco-table-tr,
+.automations-modal-table .monaco-table .monaco-list:not(:focus) .monaco-list-row[data-parity=odd].focused:not(.selected):not(:hover) .monaco-table-tr,
+.automations-modal-table .monaco-table .monaco-list:not(.focused) .monaco-list-row[data-parity=odd].focused:not(.selected):not(:hover) .monaco-table-tr {
+	background-color: transparent;
+}
+
+.automations-modal-table .monaco-table .monaco-list-row[data-parity=even]:not(.focused):not(.selected):not(:hover) .monaco-table-tr,
+.automations-modal-table .monaco-table .monaco-list:not(:focus) .monaco-list-row[data-parity=even].focused:not(.selected):not(:hover) .monaco-table-tr,
+.automations-modal-table .monaco-table .monaco-list:not(.focused) .monaco-list-row[data-parity=even].focused:not(.selected):not(:hover) .monaco-table-tr {
+	background-color: var(--vscode-tree-tableOddRowsBackground);
+}
+
 /* Column headers sort the table. The arrow shows on the sorted column, and on another while it is pointed at or focused. */
 .automations-modal-sort-header {
 	display: flex;
@@ -731,15 +744,14 @@
 	display: flex;
 }
 
-/* A form on top of details leaves an edge of them showing, so the stack reads as layers. */
+/* Editing replaces the details in place: one pane at a time, the same size, and Cancel brings the details back. */
 .automations-modal-detail.stacked > .automations-modal-panel-layer.form {
 	position: absolute;
-	inset: 0 0 0 16px;
-	border-left: var(--vscode-strokeThickness) solid var(--vscode-widget-border, var(--vscode-editorWidget-border, transparent));
+	inset: 0;
 }
 
 .automations-modal-detail.stacked > .automations-modal-panel-layer.details {
-	opacity: 0.6;
+	visibility: hidden;
 }
 
 .automations-modal-panel-header {
@@ -1159,4 +1171,185 @@
 
 .automations-modal-widget.narrow .automations-modal-detail-content {
 	overflow: visible;
+}
+
+/* The environments popover: where automations run, what isn't connected, and a filter. */
+.automations-modal-environments {
+	display: flex;
+	flex-direction: column;
+	box-sizing: border-box;
+	width: 340px;
+	padding: var(--vscode-spacing-size60) 0;
+	border: var(--vscode-strokeThickness) solid var(--vscode-widget-border, var(--vscode-editorWidget-border, transparent));
+	border-radius: var(--vscode-cornerRadius-medium);
+	background: var(--vscode-editorWidget-background);
+	color: var(--vscode-editorWidget-foreground, var(--vscode-foreground));
+	box-shadow: 0 2px 8px var(--vscode-widget-shadow, transparent);
+	font-size: var(--vscode-fontSize-label1);
+}
+
+.automations-modal-environments-header {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: var(--vscode-spacing-size40) var(--vscode-spacing-size120) var(--vscode-spacing-size80);
+}
+
+.automations-modal-environments-title {
+	font-weight: 600;
+}
+
+.automations-modal-environments-summary {
+	color: var(--vscode-descriptionForeground);
+}
+
+.automations-modal-environments-list {
+	display: flex;
+	flex-direction: column;
+	padding: 0 var(--vscode-spacing-size40);
+}
+
+.automations-modal-environment {
+	display: flex;
+	align-items: center;
+	gap: var(--vscode-spacing-size40);
+	min-height: 28px;
+	border-radius: var(--vscode-cornerRadius-small);
+}
+
+.automations-modal-environment-select {
+	display: grid;
+	flex: 1 1 auto;
+	grid-template-columns: 16px 16px minmax(0, 1fr) auto;
+	align-items: center;
+	gap: var(--vscode-spacing-size60);
+	min-width: 0;
+	height: 28px;
+	padding: 0 var(--vscode-spacing-size80);
+	border: none;
+	border-radius: var(--vscode-cornerRadius-small);
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+
+.automations-modal-environment-select:not([disabled]):hover {
+	background: var(--vscode-list-hoverBackground);
+}
+
+.automations-modal-environment-select:focus-visible {
+	outline: 1px solid var(--vscode-focusBorder);
+	outline-offset: -1px;
+}
+
+.automations-modal-environment-select[disabled] {
+	cursor: default;
+}
+
+.automations-modal-environment-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.automations-modal-environment-description {
+	color: var(--vscode-descriptionForeground);
+	white-space: nowrap;
+}
+
+.automations-modal-environment.disconnected .automations-modal-environment-icon,
+.automations-modal-environment.disconnected .automations-modal-environment-label {
+	color: var(--vscode-descriptionForeground);
+}
+
+.automations-modal-environment.unavailable .automations-modal-environment-icon {
+	color: var(--vscode-editorWarning-foreground);
+}
+
+.automations-modal-environment-check {
+	color: var(--vscode-foreground);
+}
+
+.automations-modal-widget .monaco-button.automations-modal-environment-connect,
+.monaco-button.automations-modal-environment-connect {
+	flex: 0 0 auto;
+	width: auto;
+	height: 22px;
+	margin-right: var(--vscode-spacing-size40);
+	padding: 0 var(--vscode-spacing-size80);
+	font-size: var(--vscode-fontSize-label1);
+}
+
+.automations-modal-environments-footer {
+	display: flex;
+	margin-top: var(--vscode-spacing-size60);
+	padding: var(--vscode-spacing-size60) var(--vscode-spacing-size80) 0;
+	border-top: var(--vscode-strokeThickness) solid var(--vscode-widget-border, var(--vscode-editorWidget-border, transparent));
+}
+
+.monaco-button.automations-modal-environments-manage {
+	width: auto;
+	height: 24px;
+	padding: 0 var(--vscode-spacing-size40);
+	border: none;
+	background: transparent;
+	color: var(--vscode-textLink-foreground);
+	font-size: var(--vscode-fontSize-label1);
+}
+
+.monaco-button.automations-modal-environments-manage:hover {
+	background: transparent;
+	color: var(--vscode-textLink-activeForeground);
+	text-decoration: underline;
+}
+
+.automations-modal-widget .monaco-button.automations-modal-remotes.active {
+	background: var(--vscode-toolbar-hoverBackground);
+	color: var(--vscode-foreground);
+}
+
+/* Row actions: Run now, Edit and More at the end of a row, shown when the row is pointed at, selected or focused. */
+.automations-modal-row-actions {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 2px;
+	height: 100%;
+	visibility: hidden;
+}
+
+.automations-modal-table .monaco-list-row:hover .automations-modal-row-actions,
+.automations-modal-table .monaco-list-row.selected .automations-modal-row-actions,
+.automations-modal-table .monaco-list:focus .monaco-list-row.focused .automations-modal-row-actions {
+	visibility: visible;
+}
+
+.automations-modal-row-action {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	border: none;
+	border-radius: var(--vscode-cornerRadius-small);
+	background: transparent;
+	color: var(--vscode-icon-foreground);
+	cursor: pointer;
+}
+
+.automations-modal-row-action:not([disabled]):hover {
+	background: var(--vscode-toolbar-hoverBackground);
+}
+
+.automations-modal-row-action[disabled] {
+	opacity: 0.4;
+	cursor: default;
+}
+
+.automations-modal-row-action:focus-visible {
+	outline: var(--vscode-strokeThickness) solid var(--vscode-focusBorder);
+	outline-offset: -1px;
 }

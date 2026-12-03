@@ -5,7 +5,7 @@
 
 import * as dom from '../../../../base/browser/dom.js';
 import { CancellationToken } from '../../../../base/common/cancellation.js';
-import { MutableDisposable } from '../../../../base/common/lifecycle.js';
+import { DisposableStore, MutableDisposable } from '../../../../base/common/lifecycle.js';
 import { localize } from '../../../../nls.js';
 import { AccessibleContentProvider, AccessibleViewProviderId, AccessibleViewType } from '../../../../platform/accessibility/browser/accessibleView.js';
 import { AccessibleViewRegistry, IAccessibleViewImplementation } from '../../../../platform/accessibility/browser/accessibleViewRegistry.js';
@@ -33,6 +33,8 @@ import { ISessionsService } from '../../../../workbench/contrib/sessions/browser
 import { AUTOMATIONS_MODAL_SETTING, AutomationsEditorInput } from './automationsEditorInput.js';
 import { AutomationCommands } from './automationCommands.js';
 import { AutomationsModalWidget } from './automationsModalWidget.js';
+import { AUTOMATIONS_MODAL_SAMPLE_CATALOGUE_SETTING, SampleAutomationService } from './automationsModalSampleCatalogue.js';
+import { IAutomationService } from '../../../../workbench/contrib/chat/common/automations/automationService.js';
 
 const AutomationsEditorFocusedContext = new RawContextKey<boolean>('automationsEditorFocused', false);
 
@@ -42,6 +44,9 @@ export class AutomationsEditor extends EditorPane {
 	private scopedContext: IScopedContextKeyService | undefined;
 	private widgetInstantiationService: IInstantiationService | undefined;
 	private readonly widget = this._register(new MutableDisposable<AutomationsModalWidget>());
+	/** Prototype only: the sample catalogue and its services, alive while the widget uses them. */
+	private readonly sample = this._register(new MutableDisposable<DisposableStore>());
+	private sampleInstantiationService: IInstantiationService | undefined;
 
 	constructor(
 		group: IEditorGroup,
@@ -58,7 +63,12 @@ export class AutomationsEditor extends EditorPane {
 	) {
 		super(AutomationsEditor.ID, group, telemetryService, themeService, storageService);
 		this._register(configurationService.onDidChangeConfiguration(event => {
-			if ([AUTOMATIONS_MODAL_SETTING, CHAT_AUTOMATIONS_ENABLED_SETTING, ChatAIDisabledSettingId].some(key => event.affectsConfiguration(key))) {
+			if ([AUTOMATIONS_MODAL_SETTING, CHAT_AUTOMATIONS_ENABLED_SETTING, ChatAIDisabledSettingId, AUTOMATIONS_MODAL_SAMPLE_CATALOGUE_SETTING].some(key => event.affectsConfiguration(key))) {
+				if (event.affectsConfiguration(AUTOMATIONS_MODAL_SAMPLE_CATALOGUE_SETTING)) {
+					this.widget.clear();
+					this.sample.clear();
+					this.sampleInstantiationService = undefined;
+				}
 				this.updateWidget();
 				if (!this.isEnabled() && this.input) {
 					void this.editorService.closeEditor({ editor: this.input, groupId: this.group.id }).catch(error => {
@@ -107,7 +117,20 @@ export class AutomationsEditor extends EditorPane {
 			return;
 		}
 		if (!this.widget.value) {
-			this.widget.value = this.widgetInstantiationService.createInstance(AutomationsModalWidget, this.container, async () => {
+			let instantiationService = this.widgetInstantiationService;
+			if (this.configurationService.getValue<boolean>(AUTOMATIONS_MODAL_SAMPLE_CATALOGUE_SETTING) === true) {
+				// The sample catalogue outlives the widget, so a connected sample dev box stays connected when the modal reopens.
+				if (!this.sample.value || !this.sampleInstantiationService) {
+					const sample = this.sample.value = new DisposableStore();
+					const service = sample.add(new SampleAutomationService());
+					this.sampleInstantiationService = sample.add(this.widgetInstantiationService.createChild(new ServiceCollection([IAutomationService, service])));
+				}
+				instantiationService = this.sampleInstantiationService;
+			} else {
+				this.sample.clear();
+				this.sampleInstantiationService = undefined;
+			}
+			this.widget.value = instantiationService.createInstance(AutomationsModalWidget, this.container, async () => {
 				if (this.input) {
 					await this.editorService.closeEditor({ editor: this.input, groupId: this.group.id });
 				}

@@ -36,6 +36,7 @@ import { ISessionsService } from '../../../../workbench/contrib/sessions/browser
 import { ICommandService } from '../../../../platform/commands/common/commands.js';
 import { AUTOMATIONS_MODAL_SETTING } from './automationsEditorInput.js';
 import { AUTOMATIONS_MODAL_SAMPLE_RESULTS_SETTING } from './automationsModalSampleResults.js';
+import { AUTOMATIONS_MODAL_SAMPLE_CATALOGUE_SETTING } from './automationsModalSampleCatalogue.js';
 
 registerSingleton(IAutomationDialogService, AutomationDialogService, InstantiationType.Delayed);
 
@@ -197,6 +198,13 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).regis
 			included: false,
 			scope: ConfigurationScope.MACHINE,
 			description: localize('chat.automations.sampleResults', "Prototype only. Sample run outcomes and results for the Automations modal, keyed by automation name, until the Agent Host reports them."),
+		},
+		[AUTOMATIONS_MODAL_SAMPLE_CATALOGUE_SETTING]: {
+			type: 'boolean',
+			default: false,
+			included: false,
+			scope: ConfigurationScope.MACHINE,
+			description: localize('chat.automations.sampleCatalogue', "Prototype only. Shows invented automations on This Computer, two dev boxes and GitHub in the Automations modal instead of your own, for demos. Nothing runs."),
 		},
 	},
 });

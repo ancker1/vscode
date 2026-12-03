@@ -26,6 +26,7 @@ export interface IAutomationSampleResult {
 	/** One line about what the latest run did. */
 	readonly summary?: string;
 	readonly pullRequest?: IAutomationSampleLink;
+	readonly issue?: IAutomationSampleLink;
 	readonly preview?: IAutomationSampleLink;
 	readonly media?: { readonly title: string; readonly resource: URI };
 	readonly files?: { readonly count: number; readonly additions: number; readonly deletions: number };
@@ -71,6 +72,7 @@ function parse(value: unknown): IAutomationSampleResult | undefined {
 		...(outcome ? { outcome } : {}),
 		...(text(raw.summary) ? { summary: text(raw.summary) } : {}),
 		...(link(raw.pullRequest) ? { pullRequest: link(raw.pullRequest) } : {}),
+		...(link(raw.issue) ? { issue: link(raw.issue) } : {}),
 		...(link(raw.preview) ? { preview: link(raw.preview) } : {}),
 		...(mediaTitle && mediaPath ? { media: { title: mediaTitle, resource: URI.file(mediaPath) } } : {}),
 		...(fileCount ? { files: { count: fileCount, additions: count(files?.additions) ?? 0, deletions: count(files?.deletions) ?? 0 } } : {}),

@@ -182,6 +182,71 @@ export class AutomationCellRenderer implements ITableRenderer<AutomationRow, Cel
 	}
 }
 
+/** What a row's trailing actions do. */
+export interface IAutomationRowActions {
+	run(automation: IAutomationDescriptor): void;
+	edit(automation: IAutomationDescriptor): void;
+	showMenu(automation: IAutomationDescriptor, anchor: HTMLElement): void;
+	canRun(automation: IAutomationDescriptor): boolean;
+}
+
+interface ActionsTemplate {
+	readonly container: HTMLElement;
+	readonly disposables: DisposableStore;
+}
+
+/** Room for the three row actions, so the column never squeezes them. */
+export const AUTOMATION_ACTIONS_COLUMN_WIDTH = 88;
+
+/**
+ * Run now, Edit and More at the end of a row, so the common actions take one click. They show when the row is pointed
+ * at, selected or focused; the row's context menu offers the same actions from the keyboard.
+ */
+export class AutomationActionsRenderer implements ITableRenderer<AutomationRow, ActionsTemplate> {
+	readonly templateId = 'automation-actions';
+
+	constructor(
+		private readonly actions: IAutomationRowActions,
+		private readonly hoverService: IHoverService,
+	) { }
+
+	renderTemplate(container: HTMLElement): ActionsTemplate {
+		return { container: dom.append(container, dom.$('.automations-modal-row-actions')), disposables: new DisposableStore() };
+	}
+
+	renderElement(row: AutomationRow, _index: number, template: ActionsTemplate): void {
+		template.disposables.clear();
+		dom.clearNode(template.container);
+		const automation = row.automation;
+		const add = (icon: ThemeIcon, title: string, label: string, enabled: boolean, run: (button: HTMLElement) => void) => {
+			const button = dom.append(template.container, dom.$<HTMLButtonElement>('button.automations-modal-row-action', { type: 'button' }));
+			button.tabIndex = -1;
+			button.disabled = !enabled;
+			button.setAttribute('aria-label', label);
+			dom.append(button, renderIcon(icon)).setAttribute('aria-hidden', 'true');
+			template.disposables.add(this.hoverService.setupDelayedHover(button, { content: title }));
+			template.disposables.add(dom.addDisposableListener(button, dom.EventType.CLICK, event => {
+				// Without this the row would also open its details.
+				dom.EventHelper.stop(event, true);
+				if (!button.disabled) {
+					run(button);
+				}
+			}));
+		};
+		add(Codicon.play, localize('automations.modal.rowRun', "Run Now"), localize('automations.modal.rowRunLabel', "Run {0} now", row.name), this.actions.canRun(automation), () => this.actions.run(automation));
+		add(Codicon.edit, localize('automations.modal.rowEdit', "Edit"), localize('automations.modal.rowEditLabel', "Edit {0}", row.name), row.canUpdate, () => this.actions.edit(automation));
+		add(Codicon.ellipsis, localize('automations.modal.rowMore', "More Actions"), localize('automations.modal.rowMoreLabel', "More actions for {0}", row.name), true, button => this.actions.showMenu(automation, button));
+	}
+
+	disposeElement(_row: AutomationRow, _index: number, template: ActionsTemplate): void {
+		template.disposables.clear();
+	}
+
+	disposeTemplate(template: ActionsTemplate): void {
+		template.disposables.dispose();
+	}
+}
+
 interface AutomationColumnDefinition {
 	readonly id: AutomationColumn;
 	readonly label: string;
