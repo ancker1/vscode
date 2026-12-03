@@ -883,7 +883,6 @@
 	display: flex;
 	flex-wrap: wrap;
 	gap: var(--vscode-spacing-size60);
-	margin-top: var(--vscode-spacing-size120);
 }
 
 .automations-modal-detail-actions .monaco-button {
@@ -1352,4 +1351,22 @@
 .automations-modal-row-action:focus-visible {
 	outline: var(--vscode-strokeThickness) solid var(--vscode-focusBorder);
 	outline-offset: -1px;
+}
+
+/* The latest run's results sit right under its status, as one Latest run section. */
+.automations-modal-section.automations-modal-results {
+	margin-top: var(--vscode-spacing-size40);
+}
+
+.automations-modal-prompt-section .automations-modal-detail-prompt {
+	margin-top: var(--vscode-spacing-size80);
+}
+
+/* Last run opens the latest session in one click. */
+.automations-modal-cell.status-cell.can-open {
+	cursor: pointer;
+}
+
+.automations-modal-cell.status-cell.can-open:hover .automations-modal-cell-text {
+	text-decoration: underline;
 }

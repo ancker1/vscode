@@ -32,7 +32,7 @@ import { IEditorService } from '../../../../workbench/services/editor/common/edi
 import { ISessionsService } from '../../../../workbench/contrib/sessions/browser/sessionsService.js';
 import { AUTOMATIONS_MODAL_SETTING, AutomationsEditorInput } from './automationsEditorInput.js';
 import { AutomationCommands } from './automationCommands.js';
-import { AutomationsModalWidget } from './automationsModalWidget.js';
+import { AutomationsModalWidget, IAutomationsModalViewState } from './automationsModalWidget.js';
 import { AUTOMATIONS_MODAL_SAMPLE_CATALOGUE_SETTING, SampleAutomationService } from './automationsModalSampleCatalogue.js';
 import { IAutomationService } from '../../../../workbench/contrib/chat/common/automations/automationService.js';
 
@@ -44,6 +44,8 @@ export class AutomationsEditor extends EditorPane {
 	private scopedContext: IScopedContextKeyService | undefined;
 	private widgetInstantiationService: IInstantiationService | undefined;
 	private readonly widget = this._register(new MutableDisposable<AutomationsModalWidget>());
+	/** Where the modal was when it last closed in this window, so reopening it returns there. */
+	private static viewState: IAutomationsModalViewState | undefined;
 	/** Prototype only: the sample catalogue and its services, alive while the widget uses them. */
 	private readonly sample = this._register(new MutableDisposable<DisposableStore>());
 	private sampleInstantiationService: IInstantiationService | undefined;
@@ -65,7 +67,7 @@ export class AutomationsEditor extends EditorPane {
 		this._register(configurationService.onDidChangeConfiguration(event => {
 			if ([AUTOMATIONS_MODAL_SETTING, CHAT_AUTOMATIONS_ENABLED_SETTING, ChatAIDisabledSettingId, AUTOMATIONS_MODAL_SAMPLE_CATALOGUE_SETTING].some(key => event.affectsConfiguration(key))) {
 				if (event.affectsConfiguration(AUTOMATIONS_MODAL_SAMPLE_CATALOGUE_SETTING)) {
-					this.widget.clear();
+					this.clearWidget();
 					this.sample.clear();
 					this.sampleInstantiationService = undefined;
 				}
@@ -99,12 +101,12 @@ export class AutomationsEditor extends EditorPane {
 		if (visible) {
 			this.updateWidget();
 		} else {
-			this.widget.clear();
+			this.clearWidget();
 		}
 	}
 
 	override clearInput(): void {
-		this.widget.clear();
+		this.clearWidget();
 		super.clearInput();
 	}
 
@@ -113,7 +115,7 @@ export class AutomationsEditor extends EditorPane {
 			return;
 		}
 		if (!this.isEnabled() || !this.isVisible()) {
-			this.widget.clear();
+			this.clearWidget();
 			return;
 		}
 		if (!this.widget.value) {
@@ -141,8 +143,23 @@ export class AutomationsEditor extends EditorPane {
 				}
 				await this.sessionsService.openSession(resource, { preserveFocus: false, source: 'automation' });
 			});
+			if (AutomationsEditor.viewState) {
+				this.widget.value.restoreViewState(AutomationsEditor.viewState);
+			}
 		}
 		this.widget.value.layout();
+	}
+
+	private clearWidget(): void {
+		if (this.widget.value) {
+			AutomationsEditor.viewState = this.widget.value.getViewState();
+		}
+		this.widget.clear();
+	}
+
+	override dispose(): void {
+		this.clearWidget();
+		super.dispose();
 	}
 
 	private isEnabled(): boolean {

@@ -37,6 +37,7 @@ import { getEntryAddress, IRemoteAgentHostService, readSSHRemoteAgentHostEntries
 import { IWSLRemoteAgentHostService, WSL_ADDRESS_PREFIX } from '../../../../platform/agentHost/common/wslRemoteAgentHost.js';
 import { BrowserViewCommandId } from '../../../../platform/browserView/common/browserView.js';
 import { CommandsRegistry, ICommandService } from '../../../../platform/commands/common/commands.js';
+import { IOpenerService } from '../../../../platform/opener/common/opener.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { ContextKeyExpr, IContextKey, IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
 import { IContextMenuService, IContextViewService } from '../../../../platform/contextview/browser/contextView.js';
@@ -78,7 +79,7 @@ import { ITelemetryService } from '../../../../platform/telemetry/common/telemet
 import { getAutomationAfterDate } from '../../../../platform/agentHost/common/automationDisableConditions.js';
 import { ISessionsManagementService } from '../../../../workbench/contrib/sessions/common/sessionsManagement.js';
 import { GITHUB_REMOTE_FILE_SCHEME, SessionArtifactKind, SessionStatus } from '../../../../workbench/services/sessions/common/session.js';
-import { AutomationModalRowCloudContext, AutomationModalRowEventContext, AutomationModalRowExternalContext, AutomationModalRowHasLimitsContext, AutomationModalRowCanDeleteContext, AutomationModalRowCanRunContext, AutomationModalRowCanUpdateContext, AutomationModalRowEnabledContext, AutomationModalMenuInPanelContext, AutomationsModalContext, AutomationsModalHasOthersContext, AutomationsModalPanelOpenContext, createAutomationsModalActionViewItem, IAutomationsModalActionContext } from './automationsModalActions.js';
+import { AutomationModalRowCloudContext, AutomationModalRowEventContext, AutomationModalRowExternalContext, AutomationModalRowHasLatestSessionContext, AutomationModalRowHasLimitsContext, AutomationModalRowCanDeleteContext, AutomationModalRowCanRunContext, AutomationModalRowCanUpdateContext, AutomationModalRowEnabledContext, AutomationModalMenuInPanelContext, AutomationsModalContext, AutomationsModalHasOthersContext, AutomationsModalPanelOpenContext, createAutomationsModalActionViewItem, IAutomationsModalActionContext } from './automationsModalActions.js';
 import { AUTOMATION_ACTIONS_COLUMN_WIDTH, AUTOMATION_TABLE_ROW_HEIGHT, AutomationActionsRenderer, AutomationCategory, AutomationCellRenderer, AutomationColumn, AutomationRow, AutomationRunState, automationTableColumns, formatAutomationRunTime, getAutomationEnablementText, getAutomationRunStatePresentation, renderAutomationRunStateIcon } from './automationsTableRenderers.js';
 import { AutomationsModalHistory, IAutomationsModalHistoryRecovery, IAutomationsModalRerun } from './automationsModalHistory.js';
 import { IAutomationSampleResult, readAutomationSampleResults } from './automationsModalSampleResults.js';
@@ -117,6 +118,18 @@ const iconButtonStyles = { ...defaultButtonStyles, secondary: true, buttonSecond
 type AutomationFacet = 'workspace' | 'environment' | 'harness';
 
 /** Where automations run, as the environments popover lists them. */
+/** What the modal showed when it closed, so reopening it in the same window returns there. */
+export interface IAutomationsModalViewState {
+	readonly page: AutomationsModalPage;
+	readonly category: AutomationCategory;
+	readonly stateFilter: AutomationStateFilter;
+	readonly facetFilters: { readonly [K in AutomationFacet]?: string };
+	readonly sort: AutomationColumn;
+	readonly descending: boolean;
+	readonly search: string;
+	readonly selectedId: string | undefined;
+}
+
 /** Runs sample-only row actions itself before falling back to the command. */
 class SampleAwareActionRunner extends ActionRunner {
 	constructor(private readonly runSample: (action: IAction) => Promise<boolean>) {
@@ -319,6 +332,8 @@ export class AutomationsModalWidget extends Disposable implements IVerticalSashL
 	private sort: AutomationColumn = 'name';
 	private descending = false;
 	private selectedId: string | undefined;
+	/** An automation to reopen the details of once the catalogue lists it. */
+	private restoreSelectionId: string | undefined;
 	private expandedPrompt: string | undefined;
 	private readonly pending = new Set<string>();
 	private readonly startingRuns = observableValue<ReadonlyMap<string, ReadonlySet<string>>>(this, new Map());
@@ -383,7 +398,11 @@ export class AutomationsModalWidget extends Disposable implements IVerticalSashL
 		const showSharedByOthers = observableShowSharedAutomationsByOthers(this, storageService, this._store);
 		const storedWidth = storageService.getNumber(PANEL_WIDTH_STORAGE_KEY, StorageScope.PROFILE);
 		this.panelWidth = storedWidth && storedWidth >= PANEL_MIN_WIDTH ? storedWidth : undefined;
-		const actionContext: IAutomationsModalActionContext = this.actionContext = { openWithAgent, runAutomation: automation => this.runAutomation(automation) };
+		const actionContext: IAutomationsModalActionContext = this.actionContext = {
+			openWithAgent,
+			runAutomation: automation => this.runAutomation(automation),
+			openLatestSession: automation => this.openLatestSession(automation),
+		};
 		const actionRunner = this.actionRunner = this._register(new SampleAwareActionRunner(action => this.runSampleAction(action)));
 		this._register(actionRunner.onDidRun(event => {
 			if (event.error) {
@@ -518,7 +537,8 @@ export class AutomationsModalWidget extends Disposable implements IVerticalSashL
 		}
 		const toggle = (automation: IAutomationDescriptor) => { void this.toggle(automation); };
 		this.toggleRenderer = new AutomationCellRenderer('enabled', toggle, hoverService);
-		const renderers = automationTableColumns.map(column => column.id === 'enabled' ? this.toggleRenderer : new AutomationCellRenderer(column.id, toggle, hoverService));
+		const openLatest = (row: AutomationRow) => void this.openLatestSession(row.automation);
+		const renderers = automationTableColumns.map(column => column.id === 'enabled' ? this.toggleRenderer : new AutomationCellRenderer(column.id, toggle, hoverService, openLatest));
 		// Acting on a row focuses it, so its actions stay in view while the run starts or the menu is open.
 		const focusRow = (automation: IAutomationDescriptor) => {
 			const index = this.rows.findIndex(row => row.automation.id === automation.id);
@@ -598,11 +618,14 @@ export class AutomationsModalWidget extends Disposable implements IVerticalSashL
 		this._register(this.hoverService.setupDelayedHover(this.closeDetailButton.element, { content: localize('automations.modal.closeDetails', "Close Details") }));
 		this._register(this.closeDetailButton.onDidClick(() => this.closeDetails()));
 		this.detailContent = dom.append(this.detailLayer, dom.$('.automations-modal-detail-content'));
-		this.detailPrompt = dom.append(this.detailContent, dom.$('.automations-modal-detail-prompt'));
+		// What the latest run did and made comes first; the prompt and settings follow the sessions.
 		this.detailActions = dom.append(this.detailContent, dom.$('.automations-modal-detail-actions'));
 		this.detailStatus = dom.append(this.detailContent, dom.$('section.automations-modal-section'));
-		this.detailResults = dom.append(this.detailContent, dom.$('section.automations-modal-section'));
+		this.detailResults = dom.append(this.detailContent, dom.$('section.automations-modal-section.automations-modal-results'));
 		this.historyHost = dom.append(this.detailContent, dom.$('.automations-modal-history-host'));
+		const promptSection = dom.append(this.detailContent, dom.$('section.automations-modal-section.automations-modal-prompt-section'));
+		this.appendSectionHead(promptSection, localize('automations.modal.prompt', "Prompt"));
+		this.detailPrompt = dom.append(promptSection, dom.$('.automations-modal-detail-prompt'));
 		this.detailFacts = dom.append(this.detailContent, dom.$('section.automations-modal-section'));
 		this.formLayer = dom.append(this.detail, dom.$('.automations-modal-panel-layer.form'));
 		const formHeader = dom.append(this.formLayer, dom.$('.automations-modal-panel-header'));
@@ -748,6 +771,9 @@ export class AutomationsModalWidget extends Disposable implements IVerticalSashL
 					lastRun: requesting ? localize('automations.modal.starting', "Starting run...") : time ? localize('automations.modal.runAt', "{0} {1}", label, new Date(time).toLocaleString()).trim()
 						: settled ? localize('automations.modal.never', "Never") : localize('automations.modal.unknownRun', "Unknown"),
 					lastRunTime: time,
+					latestSession: last?.sessionResource,
+					// Sample runs link to invented GitHub pages, so only real cloud runs open there.
+					latestExternal: this.sampleService ? undefined : last?.externalResource,
 					enabled: enablement.state,
 					activity: enablement.activity,
 					locked: enablement.locked,
@@ -788,6 +814,7 @@ export class AutomationsModalWidget extends Disposable implements IVerticalSashL
 				: this.getEnvironments(automationService.availableProviders.read(reader), unavailableProviders.filter(provider => !remoteStatus.ignoredGitHubEnvironmentProviderIds.has(provider.id)), new Set([...remoteProviderIds, ...tunnelProviderIds]));
 			this.renderRows();
 			this.renderEnvironmentsPopover?.();
+			this.restoreSelection(catalogueState === 'ready');
 		}));
 		this._register(autorun(reader => {
 			this.refreshError.read(reader);
@@ -1232,7 +1259,7 @@ export class AutomationsModalWidget extends Disposable implements IVerticalSashL
 
 	/** Shows a filter only when automations differ in it, and forgets a choice that no longer matches any. */
 	private renderFacetFilters(): void {
-		if (this.facetFilters.environment && !this.allRows.some(row => row.environment === this.facetFilters.environment)) {
+		if (this.facetFilters.environment && this.allRows.length && !this.allRows.some(row => row.environment === this.facetFilters.environment)) {
 			this.facetFilters.environment = undefined;
 		}
 		for (const [facet, button] of this.facetButtons) {
@@ -1644,6 +1671,7 @@ export class AutomationsModalWidget extends Disposable implements IVerticalSashL
 			[AutomationModalRowCanDeleteContext.key, this.automationService.canDeleteAutomation(automation.id)],
 			[AutomationModalRowCanRunContext.key, this.canRun(automation)],
 			[AutomationModalRowExternalContext.key, automation.externalResource !== undefined],
+			[AutomationModalRowHasLatestSessionContext.key, this.hasLatestSession(automation)],
 			[AutomationModalRowHasLimitsContext.key, getAutomationAfterDate(automation.disableConditions) !== undefined],
 			[AutomationModalRowCloudContext.key, automation.cloudTrigger !== undefined || automation.ownership !== undefined],
 			[AutomationModalRowEventContext.key, hasAutomationEventTrigger(automation.cloudTrigger?.triggers ?? {})],
@@ -1722,6 +1750,72 @@ export class AutomationsModalWidget extends Disposable implements IVerticalSashL
 		this.message.textContent = state === 'loading' ? '' : localize('automations.modal.count', "{0} automations found", this.rows.length);
 		this.renderTopbarStatus();
 		this.renderDetail();
+	}
+
+	/** Whether Last run can open something for this automation: its latest session, or a real cloud run on GitHub. */
+	private hasLatestSession(automation: IAutomationDescriptor): boolean {
+		const run = this.latestRuns.get(automation.id);
+		return !!run?.sessionResource || (!this.sampleService && !!run?.externalResource);
+	}
+
+	/** Opens the latest run's session in one click, or a cloud run's page on GitHub when it has no session here. */
+	private async openLatestSession(automation: IAutomationDescriptor): Promise<void> {
+		const run = this.latestRuns.get(automation.id);
+		try {
+			if (run?.sessionResource) {
+				await this.openRunSession(run.sessionResource);
+			} else if (run?.externalResource && !this.sampleService) {
+				const openerService = this.scopedInstantiationService.invokeFunction(accessor => accessor.get(IOpenerService));
+				await openerService.open(run.externalResource, { openExternal: true, allowCommands: false });
+			}
+		} catch (error) {
+			this.reportError(error);
+		}
+	}
+
+	getViewState(): IAutomationsModalViewState {
+		return {
+			page: this.page, category: this.category, stateFilter: this.stateFilter, facetFilters: { ...this.facetFilters },
+			sort: this.sort, descending: this.descending, search: this.search.value, selectedId: this.selectedId,
+		};
+	}
+
+	/** Returns to where the modal was when it last closed: the page, filters, sort, search and open details. */
+	restoreViewState(state: IAutomationsModalViewState): void {
+		this.category = state.category;
+		this.stateFilter = state.stateFilter;
+		this.facetFilters.workspace = state.facetFilters.workspace;
+		this.facetFilters.environment = state.facetFilters.environment;
+		this.facetFilters.harness = state.facetFilters.harness;
+		this.sort = state.sort;
+		this.descending = state.descending;
+		this.search.value = state.search;
+		this.restoreSelectionId = state.page === 'automations' ? state.selectedId : undefined;
+		this.showPage(state.page);
+		this.restoreSelection(this.automationService.catalogueState.get() === 'ready');
+	}
+
+	private restoreSelection(catalogueReady: boolean): void {
+		const id = this.restoreSelectionId;
+		if (!id || this.page !== 'automations') {
+			return;
+		}
+		const row = this.allRows.find(candidate => candidate.automation.id === id);
+		if (!row) {
+			if (catalogueReady) {
+				this.restoreSelectionId = undefined;
+			}
+			return;
+		}
+		this.restoreSelectionId = undefined;
+		this.showDetails(row.automation);
+		this.renderRows();
+		const index = this.rows.findIndex(candidate => candidate.automation.id === id);
+		if (index >= 0) {
+			this.table.setFocus([index]);
+			this.table.setSelection([index]);
+			this.table.reveal(index);
+		}
 	}
 
 	private showDetails(automation: IAutomationDescriptor): void {
@@ -1964,7 +2058,7 @@ export class AutomationsModalWidget extends Disposable implements IVerticalSashL
 
 	private renderStatus(row: AutomationRow, run: IAutomationRun | undefined, sample: IAutomationSampleResult | undefined): void {
 		dom.clearNode(this.detailStatus);
-		this.appendSectionHead(this.detailStatus, localize('automations.modal.status', "Status"));
+		this.appendSectionHead(this.detailStatus, localize('automations.modal.latestRun', "Latest run"));
 		const state = row.runState ?? 'unknown';
 		const presentation = getAutomationRunStatePresentation(state);
 		const line = dom.append(this.detailStatus, dom.$<HTMLButtonElement>('button.automations-modal-status-row', { type: 'button' }));
@@ -2002,7 +2096,6 @@ export class AutomationsModalWidget extends Disposable implements IVerticalSashL
 
 	private renderResultItems(run: IAutomationRun | undefined, sample: IAutomationSampleResult | undefined, reader: IReader): void {
 		dom.clearNode(this.detailResults);
-		this.appendSectionHead(this.detailResults, localize('automations.modal.latestResult', "Latest result"));
 		const resource = run?.sessionResource;
 		const session = resource ? this.sessionsManagementService.getSession(resource) : undefined;
 		const links: IResultLink[] = [];

@@ -32,6 +32,8 @@ export const AutomationModalRowCanUpdateContext = new RawContextKey<boolean>('au
 export const AutomationModalRowCanDeleteContext = new RawContextKey<boolean>('automationModalRowCanDelete', false);
 export const AutomationModalRowCanRunContext = new RawContextKey<boolean>('automationModalRowCanRun', false);
 export const AutomationModalRowExternalContext = new RawContextKey<boolean>('automationModalRowExternal', false);
+/** The row's latest run has a session to open (or, for a cloud run, a GitHub page). */
+export const AutomationModalRowHasLatestSessionContext = new RawContextKey<boolean>('automationModalRowHasLatestSession', false);
 export const AutomationModalRowHasLimitsContext = new RawContextKey<boolean>('automationModalRowHasLimits', false);
 export const AutomationModalRowCloudContext = new RawContextKey<boolean>('automationModalRowCloud', false);
 export const AutomationModalRowEventContext = new RawContextKey<boolean>('automationModalRowEvent', false);
@@ -44,6 +46,7 @@ export const AutomationModalRunRerunContext = new RawContextKey<string>('automat
 export interface IAutomationsModalActionContext {
 	openWithAgent(): Promise<void>;
 	runAutomation(automation: IAutomationDescriptor): Promise<void>;
+	openLatestSession(automation: IAutomationDescriptor): Promise<void>;
 }
 
 const modalEnabled = ContextKeyExpr.and(AutomationsModalContext, ChatContextKeys.enabled, ChatAutomationsEnabledContext);
@@ -65,6 +68,11 @@ export const AutomationsModalCommands = {
 		id: 'sessions.automations.modal.run',
 		title: AutomationCommands.run.title,
 		precondition: ContextKeyExpr.and(modalEnabled, AutomationModalRowCanRunContext),
+	},
+	openLatestSession: {
+		id: 'sessions.automations.modal.openLatestSession',
+		title: localize2('automations.modal.openLatestSession', "Open Latest Session"),
+		precondition: ContextKeyExpr.and(modalEnabled, AutomationModalRowHasLatestSessionContext),
 	},
 	createWithAgent: {
 		id: 'sessions.automations.modal.createWithAgent',
@@ -133,6 +141,18 @@ MenuRegistry.appendMenuItem(AgentsWindowMenus.AutomationsModalRowContext, {
 MenuRegistry.appendMenuItem(AgentsWindowMenus.AutomationsModalRowContext, {
 	command: AutomationsModalCommands.run,
 	group: 'navigation', order: 2, when: ContextKeyExpr.and(modalEnabled, AutomationModalMenuInPanelContext.negate()),
+});
+// The details panel opens the latest session from its Latest run line, so the menu offers it from the table.
+MenuRegistry.appendMenuItem(AgentsWindowMenus.AutomationsModalRowContext, {
+	command: AutomationsModalCommands.openLatestSession,
+	group: 'navigation', order: 0, when: ContextKeyExpr.and(modalEnabled, AutomationModalRowHasLatestSessionContext, AutomationModalMenuInPanelContext.negate()),
+});
+
+registerAction2(class extends Action2 {
+	constructor() { super(AutomationsModalCommands.openLatestSession); }
+	override async run(_accessor: ServicesAccessor, automation: IAutomationDescriptor, context: IAutomationsModalActionContext): Promise<void> {
+		await context.openLatestSession(automation);
+	}
 });
 
 MenuRegistry.appendMenuItem(AgentsWindowMenus.AutomationsModalRowContext, {

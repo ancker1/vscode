@@ -11,6 +11,7 @@ import { Codicon } from '../../../../base/common/codicons.js';
 import { fromNow } from '../../../../base/common/date.js';
 import { DisposableStore, toDisposable } from '../../../../base/common/lifecycle.js';
 import { ThemeIcon } from '../../../../base/common/themables.js';
+import { URI } from '../../../../base/common/uri.js';
 import { localize } from '../../../../nls.js';
 import { IHoverService } from '../../../../platform/hover/browser/hover.js';
 import { IAutomationDescriptor } from '../../../../workbench/contrib/chat/common/automations/automation.js';
@@ -39,6 +40,10 @@ export interface AutomationRow {
 	readonly harness?: string;
 	readonly lastRun: string;
 	readonly lastRunTime: string;
+	/** The latest run's session, which Last run opens in one click. */
+	readonly latestSession?: URI;
+	/** A cloud run's page on GitHub, which Last run opens when the run has no session here. */
+	readonly latestExternal?: URI;
 	/** On, Off, Ended or Ran once. */
 	readonly enabled: string;
 	readonly activity: AutomationActivity;
@@ -112,6 +117,7 @@ export class AutomationCellRenderer implements ITableRenderer<AutomationRow, Cel
 		private readonly column: AutomationColumn,
 		private readonly toggle: (automation: IAutomationDescriptor) => void,
 		private readonly hoverService: IHoverService,
+		private readonly openLatest?: (row: AutomationRow) => void,
 	) {
 		this.templateId = `automation-${column}`;
 	}
@@ -126,7 +132,7 @@ export class AutomationCellRenderer implements ITableRenderer<AutomationRow, Cel
 	renderElement(row: AutomationRow, _index: number, template: CellTemplate): void {
 		template.disposables.clear();
 		dom.clearNode(template.label);
-		template.label.classList.remove('muted');
+		template.label.classList.remove('muted', 'can-open');
 		if (this.column === 'enabled') {
 			// The hover sits on the cell, which still receives the pointer when the switch is disabled.
 			template.disposables.add(this.hoverService.setupDelayedHover(template.label, { content: getAutomationEnablementText(row) }));
@@ -158,7 +164,18 @@ export class AutomationCellRenderer implements ITableRenderer<AutomationRow, Cel
 			text.textContent = state === 'starting' ? row.lastRun : state === 'none' ? presentation.label : time || presentation.label;
 			template.label.classList.toggle('muted', state === 'none' || state === 'unknown' && !time);
 			const hover = presentation.icon && row.lastRunTime ? `${presentation.label} \u00b7 ${new Date(row.lastRunTime).toLocaleString()}` : row.lastRun;
-			template.disposables.add(this.hoverService.setupDelayedHover(template.label, { content: hover }));
+			const openLatest = this.openLatest;
+			const canOpen = !!openLatest && (!!row.latestSession || !!row.latestExternal);
+			template.label.classList.toggle('can-open', canOpen);
+			const openHint = row.latestSession ? localize('automations.modal.lastRunOpenSession', "Select to open its session.") : localize('automations.modal.lastRunOpenGitHub', "Select to open it on GitHub.");
+			template.disposables.add(this.hoverService.setupDelayedHover(template.label, { content: canOpen ? `${hover}\n${openHint}` : hover }));
+			if (canOpen) {
+				template.disposables.add(dom.addDisposableListener(template.label, dom.EventType.CLICK, event => {
+					// One click opens the latest session instead of the details.
+					dom.EventHelper.stop(event, true);
+					openLatest(row);
+				}));
+			}
 		} else if (this.column === 'schedule') {
 			template.label.textContent = row.schedule;
 			template.label.classList.toggle('muted', row.activity !== 'active');
