@@ -250,6 +250,83 @@
 	display: none;
 }
 
+/* The remote count sits with the filters: quiet text, not a warning. */
+.automations-modal-widget .monaco-button.automations-modal-remotes {
+	flex: 0 0 auto;
+	width: auto;
+	height: 20px;
+	gap: var(--vscode-spacing-size40);
+	padding: 0 var(--vscode-spacing-size60);
+	border: none;
+	border-radius: var(--vscode-cornerRadius-small);
+	background: transparent;
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-label1);
+	white-space: nowrap;
+}
+
+.automations-modal-widget .monaco-button.automations-modal-remotes:hover {
+	background: var(--vscode-toolbar-hoverBackground);
+	color: var(--vscode-foreground);
+}
+
+.automations-modal-widget .monaco-button.automations-modal-remotes[hidden] {
+	display: none;
+}
+
+/* Workspace, environment and harness filters: quiet until one is chosen. */
+.automations-modal-widget .monaco-button.automations-modal-facet {
+	flex: 0 0 auto;
+	width: auto;
+	height: 20px;
+	gap: var(--vscode-spacing-size20);
+	padding: 0 var(--vscode-spacing-size40) 0 var(--vscode-spacing-size60);
+	border: none;
+	border-radius: var(--vscode-cornerRadius-small);
+	background: transparent;
+	color: var(--vscode-descriptionForeground);
+	font-size: var(--vscode-fontSize-label1);
+	white-space: nowrap;
+}
+
+.automations-modal-widget .monaco-button.automations-modal-facet:hover,
+.automations-modal-widget .monaco-button.automations-modal-facet.active {
+	background: var(--vscode-toolbar-hoverBackground);
+	color: var(--vscode-foreground);
+}
+
+.automations-modal-widget .monaco-button.automations-modal-facet[hidden] {
+	display: none;
+}
+
+.automations-modal-widget .automations-modal-column-label {
+	padding: 0 var(--vscode-spacing-size40);
+}
+
+/* A partial Sessions list says so on hover instead of with a sentence. */
+.automations-modal-widget .automations-modal-history-unavailable {
+	display: inline-flex;
+	align-items: center;
+	margin-left: auto;
+	padding: 2px;
+	border-radius: var(--vscode-cornerRadius-small);
+	color: var(--vscode-descriptionForeground);
+	cursor: default;
+}
+
+.automations-modal-widget .automations-modal-history-unavailable.actionable {
+	cursor: pointer;
+}
+
+.automations-modal-widget .automations-modal-history-unavailable.actionable:hover {
+	background: var(--vscode-toolbar-hoverBackground);
+	color: var(--vscode-foreground);
+}
+
+.automations-modal-widget .automations-modal-history-unavailable[hidden] {
+	display: none;
+}
+
 /* Refresh, loading and starting spinners stand still while motion is reduced. */
 .monaco-reduce-motion .automations-modal-widget .codicon-loading {
 	animation: none;
@@ -628,7 +705,6 @@
 	min-width: 0;
 	border-left: var(--vscode-strokeThickness) solid var(--vscode-widget-border, var(--vscode-editorWidget-border, transparent));
 	background-color: var(--vscode-editor-background);
-	box-shadow: -8px 0 24px var(--vscode-widget-shadow, transparent);
 }
 
 .automations-modal-detail[hidden] {
@@ -660,7 +736,6 @@
 	position: absolute;
 	inset: 0 0 0 16px;
 	border-left: var(--vscode-strokeThickness) solid var(--vscode-widget-border, var(--vscode-editorWidget-border, transparent));
-	box-shadow: -6px 0 16px var(--vscode-widget-shadow, transparent);
 }
 
 .automations-modal-detail.stacked > .automations-modal-panel-layer.details {

@@ -33,6 +33,10 @@ export interface AutomationRow {
 	/** When it next runs on its own, for sorting by Schedule. */
 	readonly nextRunTime: number | undefined;
 	readonly target: string;
+	/** The folder, host and harness the automation runs with, for the top bar's filters. */
+	readonly workspace?: string;
+	readonly environment?: string;
+	readonly harness?: string;
 	readonly lastRun: string;
 	readonly lastRunTime: string;
 	/** On, Off, Ended or Ran once. */
@@ -210,7 +214,7 @@ export const automationTableColumns: readonly AutomationColumnDefinition[] = [
 		descendingLabel: localize('automations.modal.sort.newest', "newest first"),
 	},
 	{
-		id: 'enabled', label: localize('automations.modal.on', "On"), weight: 0.05, minimumWidth: 56,
+		id: 'enabled', label: localize('automations.modal.enabledColumn', "Enabled"), weight: 0.05, minimumWidth: 72,
 		ascendingLabel: localize('automations.modal.sort.offFirst', "off first"),
 		descendingLabel: localize('automations.modal.sort.onFirst', "on first"),
 	},
