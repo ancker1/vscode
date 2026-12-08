@@ -242,12 +242,13 @@ suite('Automations modal table', () => {
 		});
 	}
 
-	/** Reports the hosts as disconnected and returns the top bar's items, its visible Manage Remotes, its recovery sentence and the environments button. */
+	/** Reports the hosts as disconnected beside a host that needs an update, and returns the top bar's items, the recovery sentence of its warning and the environments button. */
 	function disconnectHosts({ container, widget, automations }: ReturnType<typeof setup>, ...hosts: readonly { readonly name: string; readonly address: string }[]) {
-		automations.unavailableProviders.set(hosts.map(host => ({ id: `agenthost-${agentHostAuthority(host.address)}`, label: host.name, unavailableReasonCode: 'disconnected' })), undefined);
+		// Only a host with a problem gets a warning, and the recovery sentence comes with it.
+		const incompatible: IAutomationProviderDescriptor = { id: 'old', label: 'Old host', unavailableReasonCode: 'incompatible' };
+		automations.unavailableProviders.set([...hosts.map(host => ({ id: `agenthost-${agentHostAuthority(host.address)}`, label: host.name, unavailableReasonCode: 'disconnected' as const })), incompatible], undefined);
 		return {
 			items: statusItems(container),
-			manageRemotes: [...container.querySelectorAll<HTMLElement>('.automations-modal-topbar-status-link')].filter(link => link.getClientRects().length > 0).length,
 			recovery: widget.getAccessibilityContent().split('\n').find(line => remoteRecoveries.includes(line)),
 			environments: environments(container),
 		};
@@ -689,7 +690,7 @@ suite('Automations modal table', () => {
 		assert.deepStrictEqual(incompleteCatalogue, ['Unknown', 'Unknown', 'Unknown']);
 	});
 
-	test('enabled ordering uses state rather than translated labels', () => {
+	test('the Enabled column doesn\'t sort, and the Enabled and Disabled filters use state rather than translated labels', () => {
 		const { container, widget, names, filter } = setup();
 		filter('all');
 		widget.localizeEnabledLabels();
@@ -871,7 +872,11 @@ suite('Automations modal table', () => {
 
 	test('preserves catalogue failures while suppressing disconnected-only status', () => {
 		const { container, automations } = setup();
+		// Catalogue errors only show when there are cloud automations.
+		automations.catalogueState.set('error', undefined);
+		const localError = statusItems(container);
 		automations.automations.set([...automations.automations.get(), cloudDaily], undefined);
+		const cloudError = statusItems(container);
 		const disconnected: IAutomationProviderDescriptor = { id: 'wsl', label: 'WSL', unavailableReasonCode: 'disconnected' };
 		const states: { items: string[]; message: string | null | undefined }[] = [];
 		// The top bar shows the problems; the message only counts what is listed.
@@ -895,16 +900,20 @@ suite('Automations modal table', () => {
 		automations.catalogueState.set('ready', undefined);
 		capture();
 
-		assert.deepStrictEqual(states, [
-			{ items: [], message: '3 automations found' },
-			{ items: ['warning: Old host needs an update'], message: '3 automations found' },
-			{ items: [], message: '3 automations found' },
-			{ items: ['progress: Loading automations...'], message: '' },
-			{ items: ['error: Some automations couldn\'t be loaded'], message: '3 automations found' },
-			{ items: [], message: '3 automations found' },
-			{ items: [], message: '0 automations found' },
-			{ items: [], message: '0 automations found' },
-		]);
+		assert.deepStrictEqual({ localError, cloudError, states }, {
+			localError: [],
+			cloudError: ['error: Some automations couldn\'t be loaded'],
+			states: [
+				{ items: [], message: '3 automations found' },
+				{ items: ['warning: Old host needs an update'], message: '3 automations found' },
+				{ items: [], message: '3 automations found' },
+				{ items: ['progress: Loading automations...'], message: '' },
+				{ items: ['error: Some automations couldn\'t be loaded'], message: '3 automations found' },
+				{ items: [], message: '3 automations found' },
+				{ items: [], message: '0 automations found' },
+				{ items: [], message: '0 automations found' },
+			],
+		});
 	});
 
 	test('a disconnected remote count is informational, not a warning', async () => {
@@ -1162,8 +1171,6 @@ suite('Automations modal table', () => {
 
 	test('the top bar shows each problem with a way to recover and refreshes one request at a time', async () => {
 		const { container, automations, click } = setup();
-		// Refresh reaches GitHub for cloud automations, so its failure shows when there are some.
-		automations.automations.set([...automations.automations.get(), cloudDaily], undefined);
 		const requests: DeferredPromise<void>[] = [];
 		automations.foregroundRefresh = () => {
 			const request = new DeferredPromise<void>();
@@ -1178,21 +1185,24 @@ suite('Automations modal table', () => {
 		const busy = { requests: requests.length, busy: refresh.getAttribute('aria-busy'), disabled: refresh.classList.contains('disabled') };
 		await requests[0].error(new Error('Network unreachable'));
 		await timeout(0);
-		const failed = statusItems(container);
+		// Refresh reaches GitHub for cloud automations, so its failure only shows once there are some.
+		const failedLocal = statusItems(container);
+		automations.automations.set([...automations.automations.get(), cloudDaily], undefined);
+		const failedCloud = statusItems(container);
 		click('Refresh Automations');
 		await requests[1].complete();
 		await timeout(0);
 		// A disconnected host isn't a problem: it keeps its automations and reconnects from the environments button.
-		assert.deepStrictEqual({ disconnected, busy, failed, recovered: statusItems(container), oldWarnings: container.querySelector('.automations-modal-warnings') }, {
+		assert.deepStrictEqual({ disconnected, busy, failed: { local: failedLocal, cloud: failedCloud }, recovered: statusItems(container), oldWarnings: container.querySelector('.automations-modal-warnings') }, {
 			disconnected: [],
 			busy: { requests: 1, busy: 'true', disabled: true },
-			failed: ['error: Couldn\'t refresh automations'],
+			failed: { local: [], cloud: ['error: Couldn\'t refresh automations'] },
 			recovered: [],
 			oldWarnings: null,
 		});
 	});
 
-	test('when sessions can\'t all be shown, the Sessions page says so without its own Refresh or Manage Remotes', async () => {
+	test('Session history says when sessions couldn\'t be refreshed or aren\'t available yet, says nothing when some may be missing, and offers no Refresh or Manage Remotes of its own', async () => {
 		const devBox: IRemoteAgentHostEntry = { name: 'Dev Box', connection: { type: RemoteAgentHostEntryType.Tunnel, tunnelId: 'dev-box', clusterId: 'test' } };
 		const { container, automations, configurationService } = setup(false, undefined, new TableRemoteService([devBox]));
 		await enableRemoteManagement(configurationService);
@@ -1219,22 +1229,23 @@ suite('Automations modal table', () => {
 		});
 	});
 
-	test('a disconnected remote is counted by the environments button instead of warning, whether Remote Environments reconnects it or it was added by address', async () => {
+	test('a disconnected remote is counted by the environments button instead of warning, and a warning offers Manage Remotes when Remote Environments reconnects that remote but not when it was added by address', async () => {
 		const byAddress: IRemoteAgentHostEntry = { name: 'Lab Host', connection: { type: RemoteAgentHostEntryType.WebSocket, address: 'ws://127.0.0.1:47571' } };
 		const fromExtension: IRemoteAgentHostEntry = { name: 'Sim Box', connection: { type: RemoteAgentHostEntryType.Extension, address: 'ws://127.0.0.1:47581', extensionId: 'test.sim', extensionDisplayName: 'Sim' } };
 		const fixture = setup(false, undefined, new TableRemoteService([byAddress, fromExtension]));
 		await enableRemoteManagement(fixture.configurationService);
 		const host = (entry: IRemoteAgentHostEntry) => ({ name: entry.name, address: getEntryAddress(entry) });
-		// The top bar has no Manage Remotes of its own: the environments popover connects a remote and links to it.
-		const quiet = { items: [], manageRemotes: 0, recovery: undefined };
+		// Remote Environments doesn't list a host added by address, so Manage Remotes can't reconnect it.
+		const warning = ['warning: Old host needs an update'];
+		const reconnect = 'Reconnect it in Manage Remotes, or select Refresh to check again.';
 		assert.deepStrictEqual({ byAddress: disconnectHosts(fixture, host(byAddress)), fromExtension: disconnectHosts(fixture, host(fromExtension)), both: disconnectHosts(fixture, host(byAddress), host(fromExtension)) }, {
-			byAddress: { ...quiet, environments: '0/1' },
-			fromExtension: { ...quiet, environments: '0/1' },
-			both: { ...quiet, environments: '0/2' },
+			byAddress: { items: warning, recovery: 'Select Refresh to check again.', environments: '0/1' },
+			fromExtension: { items: warning, recovery: reconnect, environments: '0/1' },
+			both: { items: warning, recovery: reconnect, environments: '0/2' },
 		});
 	});
 
-	test('an SSH host, WSL distribution or extension host the user disconnected in Remote Environments is counted by the environments button instead of warning', async () => {
+	test('an SSH host, WSL distribution or extension host the user disconnected in Remote Environments is counted by the environments button instead of warning, and a warning offers Manage Remotes to reconnect it', async () => {
 		const fixture = setup();
 		await enableRemoteManagement(fixture.configurationService);
 		// None of them has a configured entry: Remote Environments lists them from saved SSH hosts, cached distributions and extension registrations.
@@ -1243,7 +1254,7 @@ suite('Automations modal table', () => {
 		fixture.wslDistros.push({ distro: 'Ubuntu', name: 'Ubuntu' });
 		const extension: IExtensionRemoteAgentHost = { name: 'Simulated Dev Box', address: 'ws://127.0.0.1:47571', extensionId: 'test.sim', extensionDisplayName: 'Sim' };
 		fixture.extensionHosts.set([extension], undefined);
-		const counted = { items: [], manageRemotes: 0, recovery: undefined, environments: '0/1' };
+		const counted = { items: ['warning: Old host needs an update'], recovery: 'Reconnect it in Manage Remotes, or select Refresh to check again.', environments: '0/1' };
 		assert.deepStrictEqual({
 			ssh: disconnectHosts(fixture, { name: ssh.name, address: getEntryAddress(ssh) }),
 			wsl: disconnectHosts(fixture, { name: 'Ubuntu', address: `${WSL_ADDRESS_PREFIX}Ubuntu` }),
@@ -1372,7 +1383,7 @@ suite('Automations modal table', () => {
 		});
 	});
 
-	test('Session history offers Create with Agent and Create Manually in its page header, and creating stays on Session history', async () => {
+	test('Session history offers Create with Agent and Create Manually in its page header, and stays on Session history while the form is open or after it is cancelled', async () => {
 		const { container, widget, commands, editDialogs, form, agentDrafts, click, clickCategory } = openModal();
 		const onSessionHistory = pageActions(container);
 		click('Create with Agent');
