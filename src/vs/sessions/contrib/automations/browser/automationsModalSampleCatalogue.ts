@@ -10,7 +10,7 @@ import { URI } from '../../../../base/common/uri.js';
 import { IAutomationDescriptor, IAutomationRun, IAutomationSchedule } from '../../../../workbench/contrib/chat/common/automations/automation.js';
 import { AutomationCatalogueState, IAutomationProviderConfiguration, IAutomationProviderDescriptor, IAutomationRunRequestResult, IAutomationService, ICreateAutomationOptions, IGuardedAutomationUpdateResult, IUpdateAutomationOptions } from '../../../../workbench/contrib/chat/common/automations/automationService.js';
 import { LOCAL_AGENT_HOST_PROVIDER_ID } from '../../../../platform/agentHost/common/agentHostConnectionsService.js';
-import { ICreateNewSessionOptions, ISessionsManagementService } from '../../../../workbench/contrib/sessions/common/sessionsManagement.js';
+import { ICreateNewSessionOptions, IProviderSessionType, ISessionsManagementService } from '../../../../workbench/contrib/sessions/common/sessionsManagement.js';
 import { IAutomationSampleResult } from './automationsModalSampleResults.js';
 
 /**
@@ -367,11 +367,13 @@ export class SampleAutomationService extends Disposable implements IAutomationSe
 /**
  * Prototype only: the automation form checks that a target's host can start sessions in its workspace, and reads the
  * model and mode pickers from a draft session on that host. The sample hosts don't exist, so this answers yes for them
- * and drafts on this computer's agent host instead, which lets sample automations be edited and saved. Everything else
- * goes to the real service.
+ * and drafts on this computer's agent host instead, which lets sample automations be edited and saved. A new one can
+ * be created on the sample This Computer, which offers this computer's session types. Everything else goes to the
+ * real service.
  */
 export function createSampleSessionsManagementService(service: ISessionsManagementService): ISessionsManagementService {
 	const isSample = (options: ICreateNewSessionOptions | undefined) => !!options?.providerId?.startsWith('sample-');
+	const withSampleTypes = (types: IProviderSessionType[]) => [...types, ...types.filter(type => type.providerId === LOCAL_AGENT_HOST_PROVIDER_ID).map(type => ({ ...type, providerId: LOCAL }))];
 	return new Proxy(service, {
 		get(target, property) {
 			if (property === 'isNewSessionTargetAvailable') {
@@ -379,6 +381,12 @@ export function createSampleSessionsManagementService(service: ISessionsManageme
 			}
 			if (property === 'isQuickChatTargetAvailable') {
 				return (options?: ICreateNewSessionOptions) => isSample(options) || target.isQuickChatTargetAvailable(options);
+			}
+			if (property === 'getSessionTypesForFolder') {
+				return (folderUri: URI) => withSampleTypes(target.getSessionTypesForFolder(folderUri));
+			}
+			if (property === 'getQuickChatSessionTypes') {
+				return () => withSampleTypes(target.getQuickChatSessionTypes());
 			}
 			if (property === 'createAutomationSession') {
 				return (folderUri: URI, options?: ICreateNewSessionOptions) => target.createAutomationSession(
