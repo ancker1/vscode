@@ -79,6 +79,11 @@ async function render(ctx: ComponentFixtureContext, state: 'ready' | 'empty' | '
 	}
 	const widget = ctx.disposableStore.add(instantiationService.createInstance(AutomationsModalWidget, ctx.container, async () => { }, async () => { }));
 	widget.layout();
+	// The modal opens on Session history; the other states show the catalogue.
+	if (state !== 'runs' && state !== 'templates') {
+		ctx.container.querySelector<HTMLElement>('.automations-modal-nav-item[data-category="all"]')!.click();
+		widget.layout();
+	}
 	if (state === 'history' || state === 'results') {
 		ctx.container.querySelectorAll<HTMLElement>('.automations-modal-table .monaco-list-row')[1].click();
 		await waitForFixtureDomCondition(ctx.container, () => !!ctx.container.querySelector('.automations-modal-history .session-title'), ctx.disposableStore);

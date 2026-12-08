@@ -117,14 +117,17 @@ async function render(ctx: ComponentFixtureContext, state: FeedbackState): Promi
 	automations.runs.set(runs.map((run, index) => ({ ...run, sessionResource: sessions[index].resource })), undefined);
 	const widget = ctx.disposableStore.add(instantiationService.createInstance(AutomationsModalWidget, ctx.container, async () => { }, async () => { }));
 	widget.layout();
-	if (state === 'catalogue') {
-		return;
-	}
 	if (sessionsError) {
 		automations.historyState.set('error', undefined);
 		ctx.container.querySelector<HTMLElement>('.automations-modal-nav-item[data-page="runs"]')?.click();
 		await waitForFixtureDomCondition(ctx.container, () => !!ctx.container.querySelector('.automations-modal-runs-page:not([hidden]) .session-title'), ctx.disposableStore);
 		widget.layout();
+		return;
+	}
+	// The modal opens on Session history; the other states show the catalogue.
+	ctx.container.querySelector<HTMLElement>('.automations-modal-nav-item[data-category="all"]')?.click();
+	widget.layout();
+	if (state === 'catalogue') {
 		return;
 	}
 	ctx.container.querySelector<HTMLElement>('.automations-modal-segment[data-filter="all"]')?.click();
@@ -142,9 +145,9 @@ async function render(ctx: ComponentFixtureContext, state: FeedbackState): Promi
 		await hoverNewestSession();
 		focusTable();
 	} else if (state === 'ranOnce') {
-		select('Tag preview build');
+		// One-time automations leave the table, so their newest failed session is first on Session history.
+		ctx.container.querySelector<HTMLElement>('.automations-modal-nav-item[data-page="runs"]')?.click();
 		await hoverNewestSession();
-		focusTable();
 	} else if (state === 'neverRan') {
 		select('Dependency audit');
 		await waitForFixtureDomCondition(ctx.container, () => ctx.container.querySelector('.automations-modal-detail:not([hidden]) .automations-modal-panel-title')?.textContent === 'Dependency audit', ctx.disposableStore);
