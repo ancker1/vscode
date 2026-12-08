@@ -43,10 +43,13 @@ import { AgentsWindowMenus } from '../../../../browser/agentsWindowMenus.js';
 import { AutomationsModalCommands } from '../../browser/automationsModalActions.js';
 import { AutomationCommands } from '../../browser/automationCommands.js';
 import { AutomationsModalWidget } from '../../browser/automationsModalWidget.js';
+import { createSampleSessionsManagementService } from '../../browser/automationsModalSampleCatalogue.js';
+import { LOCAL_AGENT_HOST_PROVIDER_ID } from '../../../../../platform/agentHost/common/agentHostConnectionsService.js';
+import { IProviderSessionType, ISessionsManagementService } from '../../../../../workbench/contrib/sessions/common/sessionsManagement.js';
 import { TableAutomationService, TableEnvironmentService, TableExtensionRemoteHostsService, TableRemoteService, TableWslService, tableAutomation, setupModalHistoryServices } from './automationsTableTestUtils.js';
 import { createDragEvent, fileDataTransfer, ProtectedModeDataTransfer } from './automationDragTestUtils.js';
 import { createTestSession } from '../../../sessions/test/browser/sessionsListTestUtils.js';
-import { SessionStatus } from '../../../../../workbench/services/sessions/common/session.js';
+import { ISessionType, SessionStatus } from '../../../../../workbench/services/sessions/common/session.js';
 import { AutomationDisableConditionKind } from '../../../../../platform/agentHost/common/state/protocol/channels-automation/state.js';
 import { SessionItemIsAutomationContext, SessionItemIsInSessionsListContext } from '../../../../../workbench/contrib/sessions/browser/views/sessionsListCommon.js';
 import { SessionIsArchivedContext } from '../../../../../workbench/contrib/sessions/common/contextkeys.js';
@@ -94,6 +97,8 @@ suite('Automations modal table', () => {
 		services.stub(IAutomationService, automations);
 		const editDialogs: IShowAutomationDialogOptions[] = [];
 		const failures = { edit: false };
+		/** The automation form stays open until this settles. */
+		const form: { closed: Promise<void> } = { closed: Promise.resolve() };
 		services.stub(IAutomationDialogService, new class extends mock<IAutomationDialogService>() {
 			override async showAutomationDialog(options: IShowAutomationDialogOptions): Promise<undefined> {
 				editDialogs.push(options);
@@ -101,6 +106,7 @@ suite('Automations modal table', () => {
 					await Promise.resolve();
 					throw new Error('Edit failed asynchronously');
 				}
+				await form.closed;
 				return undefined;
 			}
 		}());
@@ -134,7 +140,7 @@ suite('Automations modal table', () => {
 			override readonly onDidExecuteCommand = BaseEvent.None;
 			override async executeCommand<T>(id: string, ...args: readonly unknown[]): Promise<T> {
 				commands.push({ id, args });
-				if ([AutomationsModalCommands.createWithAgent.id, AutomationsModalCommands.run.id, AutomationCommands.edit.id, AutomationCommands.run.id, AutomationCommands.showSharedByOthers.id].includes(id)) {
+				if ([AutomationsModalCommands.createWithAgent.id, AutomationsModalCommands.run.id, AutomationCommands.createManually.id, AutomationCommands.edit.id, AutomationCommands.run.id, AutomationCommands.showSharedByOthers.id].includes(id)) {
 					const result: unknown = await services.invokeFunction(CommandsRegistry.getCommand(id)!.handler, ...args);
 					return result as T;
 				}
@@ -189,7 +195,7 @@ suite('Automations modal table', () => {
 				getActions: () => getFlatActionBarActions(menuService.getMenuActions(contextMenu.menuId!, contextMenu.contextKeyService!, contextMenu.menuActionOptions)),
 			};
 		};
-		return { container, widget, automations, commands, configurationService, contextKeyService, menuService, contextMenus, editDialogs, updates, errors, runs, click, clickCategory, names, filter, sortBy, openContextMenu, historyServices, openedRuns, runOpened: runOpened.p, failures, dispatch, agentDrafts: () => agentDrafts, extensionHosts, wslDistros, storageService: services.get(IStorageService) };
+		return { container, widget, automations, commands, configurationService, contextKeyService, menuService, contextMenus, editDialogs, form, updates, errors, runs, click, clickCategory, names, filter, sortBy, openContextMenu, historyServices, openedRuns, runOpened: runOpened.p, failures, dispatch, agentDrafts: () => agentDrafts, extensionHosts, wslDistros, storageService: services.get(IStorageService) };
 	}
 
 	/** The modal with its table open, the way a person gets there: All automations in the sidebar. */
@@ -213,6 +219,13 @@ suite('Automations modal table', () => {
 	function environments(container: HTMLElement): string | undefined {
 		const button = container.querySelector<HTMLElement>('.automations-modal-remotes');
 		return button && !button.hidden ? button.textContent?.trim() : undefined;
+	}
+
+	/** The actions the page header's toolbar shows. */
+	function pageActions(container: HTMLElement): (string | null | undefined)[] {
+		return [...container.querySelectorAll<HTMLElement>('.automations-modal-page-header .action-item')]
+			.filter(item => item.getClientRects().length > 0)
+			.map(item => item.textContent || item.querySelector('[aria-label]')?.getAttribute('aria-label'));
 	}
 
 	/** Turns on remote management, which Manage Remotes needs. */
@@ -1318,6 +1331,95 @@ suite('Automations modal table', () => {
 			empty: { results: true, history: true, message: 'No sessions yet.' },
 			loading: { results: true, history: false, message: 'Loading sessions...' },
 			ran: { results: true, history: false, message: '' },
+		});
+	});
+
+	test('Session history and Templates lead the sidebar, and only the current page is pressed', () => {
+		const { container, clickCategory } = openModal();
+		const sidebar = () => [...container.querySelectorAll<HTMLElement>('.automations-modal-categories > *')].map(item => item.classList.contains('automations-modal-nav-separator')
+			? 'separator'
+			: `${item.querySelector('.automations-modal-nav-label')?.textContent}: ${item.getAttribute('aria-pressed')}`);
+		const opened = sidebar();
+		clickCategory('all');
+		assert.deepStrictEqual({ opened, allAutomations: sidebar() }, {
+			opened: ['Session history: true', 'Templates: false', 'separator', 'All automations: false', 'Personal: false', 'Cloud: false', 'Repository: false'],
+			allAutomations: ['Session history: false', 'Templates: false', 'separator', 'All automations: true', 'Personal: false', 'Cloud: false', 'Repository: false'],
+		});
+	});
+
+	test('the modal opens on Session history with focus on its item, and reopens where it was with focus in search', () => {
+		const landing = ({ container, widget }: ReturnType<typeof openModal>) => {
+			widget.focus();
+			const focused = dom.getActiveElement();
+			const detail = container.querySelector<HTMLElement>('.automations-modal-detail')!;
+			return {
+				page: widget.domNode.dataset.page,
+				heading: container.querySelector('.automations-modal-page-titles h2')?.textContent,
+				details: detail.hidden ? undefined : detail.querySelector('h3')?.textContent,
+				focused: focused?.getAttribute('aria-label') ?? focused?.textContent,
+			};
+		};
+		const first = openModal();
+		const opened = landing(first);
+		first.clickCategory('personal');
+		first.container.querySelector<HTMLElement>('.automations-modal-table .monaco-list-row')!.click();
+		const second = openModal();
+		second.widget.restoreViewState(first.widget.getViewState());
+		// Session history and Templates have no search, so their item in the sidebar takes focus.
+		assert.deepStrictEqual({ opened, reopened: landing(second) }, {
+			opened: { page: 'runs', heading: 'Session history', details: undefined, focused: 'Session history' },
+			reopened: { page: 'automations', heading: 'Personal', details: 'Alpha manual', focused: 'Search automations' },
+		});
+	});
+
+	test('Session history offers Create with Agent and Create Manually in its page header, and creating stays on Session history', async () => {
+		const { container, widget, commands, editDialogs, form, agentDrafts, click, clickCategory } = openModal();
+		const onSessionHistory = pageActions(container);
+		click('Create with Agent');
+		await timeout(0);
+		const open = new DeferredPromise<void>();
+		form.closed = open.p;
+		click('Create Manually');
+		await timeout(0);
+		const whileOpen = { page: widget.domNode.dataset.page, forms: editDialogs.map(options => options.existing?.id ?? 'new') };
+		await open.complete();
+		await timeout(0);
+		const afterClose = widget.domNode.dataset.page;
+		clickCategory('all');
+		assert.deepStrictEqual({ onSessionHistory, agentDrafts: agentDrafts(), commands: commands.map(command => command.id), whileOpen, afterClose, onAutomations: pageActions(container) }, {
+			onSessionHistory: ['Create with Agent', 'Create Manually', 'View options'],
+			agentDrafts: 1,
+			commands: [AutomationsModalCommands.createWithAgent.id, AutomationCommands.createManually.id],
+			whileOpen: { page: 'runs', forms: ['new'] },
+			afterClose: 'runs',
+			onAutomations: ['Create with Agent', 'Create Manually', 'View options'],
+		});
+	});
+
+	test('an empty Session history says so and its page header still offers Create with Agent and Create Manually', () => {
+		const { container, automations, clickCategory } = openModal(false, []);
+		automations.runs.set([], undefined);
+		const sessionHistory = { message: container.querySelector('.automations-modal-runs-page .automations-modal-history-message')?.textContent, actions: pageActions(container) };
+		clickCategory('all');
+		assert.deepStrictEqual({ sessionHistory, automations: pageActions(container) }, {
+			sessionHistory: { message: 'No sessions yet.', actions: ['Create with Agent', 'Create Manually', 'View options'] },
+			automations: ['Create with Agent', 'Create Manually', 'View options'],
+		});
+	});
+
+	test('the sample catalogue offers this computer\'s session types on its This Computer as well', () => {
+		const providerType = (providerId: string, id: string): IProviderSessionType => ({ providerId, sessionType: upcastPartial<ISessionType>({ id }) });
+		const sample = createSampleSessionsManagementService(new class extends mock<ISessionsManagementService>() {
+			override getQuickChatSessionTypes(): IProviderSessionType[] { return [providerType(LOCAL_AGENT_HOST_PROVIDER_ID, 'copilotcli'), providerType('remote-host', 'copilotcli')]; }
+			override getSessionTypesForFolder(): IProviderSessionType[] { return [providerType(LOCAL_AGENT_HOST_PROVIDER_ID, 'claude'), providerType('remote-host', 'codex')]; }
+		}());
+		const listed = (types: readonly IProviderSessionType[]) => types.map(candidate => `${candidate.providerId} ${candidate.sessionType.id}`);
+		assert.deepStrictEqual({
+			quickChat: listed(sample.getQuickChatSessionTypes()),
+			folder: listed(sample.getSessionTypesForFolder(URI.file('C:\\workspaces\\sample'))),
+		}, {
+			quickChat: [`${LOCAL_AGENT_HOST_PROVIDER_ID} copilotcli`, 'remote-host copilotcli', 'sample-local copilotcli'],
+			folder: [`${LOCAL_AGENT_HOST_PROVIDER_ID} claude`, 'remote-host codex', 'sample-local claude'],
 		});
 	});
 });
