@@ -414,7 +414,7 @@ export class AutomationsModalWidget extends Disposable implements IVerticalSashL
 		}));
 
 		// Sidebar: pages for the sessions automations started and for templates, then the catalogue's filters.
-		const navigation = dom.append(this.domNode, dom.$('nav.automations-modal-categories', { 'aria-label': localize('automations.modal.categories', "Automation categories") }));
+		const navigation = dom.append(this.domNode, dom.$('nav.automations-modal-categories', { 'aria-label': localize('automations.modal.sections', "Automation sections") }));
 		for (const [page, icon, label] of [
 			['runs', Codicon.history, localize('automations.modal.sessionHistoryPage', "Session history")],
 			['templates', Codicon.library, localize('automations.modal.templatesPage', "Templates")],
@@ -908,7 +908,9 @@ export class AutomationsModalWidget extends Disposable implements IVerticalSashL
 		}
 		if (page === 'runs') {
 			if (!this.runsHistory.value) {
-				this.runsHistory.value = this.scopedInstantiationService.createInstance(AutomationsModalHistory, this.runsPage, this.search.inputElement, this.openRunSession, this.rerun, this.historyRecovery);
+				// The page hides the search box, so focus falls back to its sidebar item when a session row goes away.
+				const focusFallback = this.pageButtons.get('runs') ?? this.search.inputElement;
+				this.runsHistory.value = this.scopedInstantiationService.createInstance(AutomationsModalHistory, this.runsPage, focusFallback, this.openRunSession, this.rerun, this.historyRecovery);
 			}
 			this.runsHistory.value.showAllAutomations();
 		} else {
