@@ -327,7 +327,8 @@ export class AutomationsModalWidget extends Disposable implements IVerticalSashL
 	private readonly detailFocusTargets = new Map<string, HTMLElement>();
 	private sampleResults: ReadonlyMap<string, IAutomationSampleResult> = new Map();
 	private category: AutomationCategory = 'all';
-	private page: AutomationsModalPage = 'automations';
+	// Session history leads the sidebar, so the modal opens there unless it reopens where it was.
+	private page: AutomationsModalPage = 'runs';
 	private stateFilter: AutomationStateFilter = 'enabled';
 	/** Automations the person opened or acted on stay in view until the filter or category changes, so a row or its open details don't disappear when its state changes. */
 	private readonly keptRows = new Set<string>();
@@ -412,8 +413,18 @@ export class AutomationsModalWidget extends Disposable implements IVerticalSashL
 			}
 		}));
 
-		// Sidebar: the catalogue's filters, then pages for the sessions automations started and for templates.
+		// Sidebar: pages for the sessions automations started and for templates, then the catalogue's filters.
 		const navigation = dom.append(this.domNode, dom.$('nav.automations-modal-categories', { 'aria-label': localize('automations.modal.categories', "Automation categories") }));
+		for (const [page, icon, label] of [
+			['runs', Codicon.history, localize('automations.modal.sessionHistoryPage', "Session history")],
+			['templates', Codicon.library, localize('automations.modal.templatesPage', "Templates")],
+		] as const) {
+			const element = this.createNavItem(navigation, icon, label);
+			element.dataset.page = page;
+			this.pageButtons.set(page, element);
+			this._register(dom.addDisposableListener(element, dom.EventType.CLICK, () => this.showPage(page)));
+		}
+		dom.append(navigation, dom.$('.automations-modal-nav-separator', { role: 'separator' }));
 		const categoryIcons: Record<AutomationCategory, ThemeIcon> = { all: Codicon.calendar, personal: Codicon.account, cloud: Codicon.cloud, repository: Codicon.repo };
 		for (const category of ['all', 'personal', 'cloud', 'repository'] as const) {
 			const element = this.createNavItem(navigation, categoryIcons[category], this.categoryLabel(category));
@@ -425,16 +436,6 @@ export class AutomationsModalWidget extends Disposable implements IVerticalSashL
 				this.keptRows.clear();
 				this.showPage('automations');
 			}));
-		}
-		dom.append(navigation, dom.$('.automations-modal-nav-separator', { role: 'separator' }));
-		for (const [page, icon, label] of [
-			['runs', Codicon.history, localize('automations.modal.sessionHistoryPage', "Session history")],
-			['templates', Codicon.library, localize('automations.modal.templatesPage', "Templates")],
-		] as const) {
-			const element = this.createNavItem(navigation, icon, label);
-			element.dataset.page = page;
-			this.pageButtons.set(page, element);
-			this._register(dom.addDisposableListener(element, dom.EventType.CLICK, () => this.showPage(page)));
 		}
 
 		// Main column: state filters, connection status, refresh and search, the page, and the details panel over it.
@@ -849,7 +850,7 @@ export class AutomationsModalWidget extends Disposable implements IVerticalSashL
 		}));
 		// The clock keeps the same cadence on its own, so end dates pass on time even while a refresh is stuck.
 		this._register(new IntervalTimer()).cancelAndSet(() => this.clock.trigger(undefined), 60_000, dom.getWindow(this.domNode));
-		this.showPage('automations');
+		this.showPage(this.page);
 		void refresh();
 	}
 
@@ -2235,7 +2236,12 @@ export class AutomationsModalWidget extends Disposable implements IVerticalSashL
 	}
 
 	focus(): void {
-		this.search.focus();
+		// Session history and Templates have no search, so their item in the sidebar takes focus.
+		if (this.page === 'automations') {
+			this.search.focus();
+		} else {
+			this.pageButtons.get(this.page)?.focus();
+		}
 	}
 
 	getVerticalSashLeft(): number {
