@@ -1407,6 +1407,24 @@ suite('Automations modal table', () => {
 		});
 	});
 
+	test('when the sessions on Session history go away, focus moves to its sidebar item rather than the hidden search box', () => {
+		const { container, automations, historyServices } = openModal();
+		const session = createTestSession('Alpha run', { resourceId: 'local/alpha-run', status: SessionStatus.Completed }).session;
+		historyServices.sessions.sessions = [session];
+		automations.runs.set([{ id: 'run', automationId: 'alpha', sessionResource: session.resource, status: 'completed', trigger: 'manual', startedAt: '2026-02-01T10:00:00Z' }], undefined);
+		const sessionHistory = container.querySelector<HTMLElement>('.automations-modal-nav-item[data-page="runs"]');
+		const search = container.querySelector<HTMLElement>('.automations-modal-search input');
+		const list = () => container.querySelector<HTMLElement>('.automations-modal-runs-page .monaco-list');
+		const focused = () => {
+			const active = dom.getActiveElement();
+			return active === sessionHistory ? 'Session history item' : active === search ? 'search box' : list()?.contains(active) ? 'sessions list' : active?.tagName;
+		};
+		list()!.focus();
+		const before = focused();
+		automations.runs.set([], undefined);
+		assert.deepStrictEqual({ before, after: focused() }, { before: 'sessions list', after: 'Session history item' });
+	});
+
 	test('the sample catalogue offers this computer\'s session types on its This Computer as well', () => {
 		const providerType = (providerId: string, id: string): IProviderSessionType => ({ providerId, sessionType: upcastPartial<ISessionType>({ id }) });
 		const sample = createSampleSessionsManagementService(new class extends mock<ISessionsManagementService>() {
