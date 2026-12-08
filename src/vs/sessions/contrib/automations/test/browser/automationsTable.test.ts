@@ -852,15 +852,17 @@ suite('Automations modal table', () => {
 			rows: container.querySelectorAll('.monaco-list-row').length,
 			reason: widget.getAccessibilityContent().includes('disconnected'),
 			message: container.querySelector('.automations-modal-message')?.textContent,
-			warning: container.querySelector<HTMLElement>('.automations-modal-warnings')?.hidden,
-		}, { disabled: true, rows: 3, reason: false, message: '3 automations found', warning: true });
+			warnings: statusItems(container),
+		}, { disabled: true, rows: 3, reason: false, message: '3 automations found', warnings: [] });
 	});
 
 	test('preserves catalogue failures while suppressing disconnected-only status', () => {
 		const { container, automations } = setup();
+		automations.automations.set([...automations.automations.get(), cloudDaily], undefined);
 		const disconnected: IAutomationProviderDescriptor = { id: 'wsl', label: 'WSL', unavailableReasonCode: 'disconnected' };
-		const messages: (string | null | undefined)[] = [];
-		const capture = () => messages.push(container.querySelector('.automations-modal-message')?.textContent);
+		const states: { items: string[]; message: string | null | undefined }[] = [];
+		// The top bar shows the problems; the message only counts what is listed.
+		const capture = () => states.push({ items: statusItems(container), message: container.querySelector('.automations-modal-message')?.textContent });
 		automations.catalogueState.set('unavailable', undefined);
 		automations.unavailableProviders.set([disconnected], undefined);
 		capture();
@@ -880,23 +882,24 @@ suite('Automations modal table', () => {
 		automations.catalogueState.set('ready', undefined);
 		capture();
 
-		assert.deepStrictEqual(messages, [
-			'3 automations found',
-			'Some providers are unavailable. Showing available automations.',
-			'Some providers are unavailable. Showing available automations.',
-			'Loading automations...',
-			'The catalogue could not be read completely. Use Refresh to try again.',
-			'3 automations found',
-			'0 automations found',
-			'0 automations found',
+		assert.deepStrictEqual(states, [
+			{ items: [], message: '3 automations found' },
+			{ items: ['warning: Old host needs an update'], message: '3 automations found' },
+			{ items: [], message: '3 automations found' },
+			{ items: ['progress: Loading automations...'], message: '' },
+			{ items: ['error: Some automations couldn\'t be loaded'], message: '3 automations found' },
+			{ items: [], message: '3 automations found' },
+			{ items: [], message: '0 automations found' },
+			{ items: [], message: '0 automations found' },
 		]);
 	});
 
 	test('a disconnected remote count is informational, not a warning', async () => {
+		const entry: IRemoteAgentHostEntry = { name: 'Remote', connection: { type: RemoteAgentHostEntryType.Tunnel, tunnelId: 'remote', clusterId: 'use' } };
 		const remote = new class extends mock<IRemoteAgentHostService>() {
 			override readonly onDidChangeConfiguredEntries = BaseEvent.None;
 			override readonly onDidChangeConnections = BaseEvent.None;
-			override readonly configuredEntries: readonly IRemoteAgentHostEntry[] = [{ name: 'Remote', connection: { type: RemoteAgentHostEntryType.Tunnel, tunnelId: 'remote', clusterId: 'use' } }];
+			override readonly configuredEntries: readonly IRemoteAgentHostEntry[] = [entry];
 			override readonly connections = [];
 		}();
 		const { container, configurationService, automations } = setup(false, undefined, remote);
@@ -909,24 +912,21 @@ suite('Automations modal table', () => {
 			change: { keys: [ENVIRONMENT_PICKER_MANAGE_REMOTES_SETTING], overrides: [] },
 			affectsConfiguration: key => key === ENVIRONMENT_PICKER_MANAGE_REMOTES_SETTING,
 		});
-		const status = container.querySelector<HTMLElement>('.automations-modal-warnings')!;
+		// The remote that isn't connected is still listed, as unavailable.
+		const tunnel: IAutomationProviderDescriptor = { id: `agenthost-${agentHostAuthority(getEntryAddress(entry))}`, label: entry.name, unavailableReasonCode: 'disconnected' };
+		automations.unavailableProviders.set([tunnel], undefined);
 
-		const snapshot = () => ({
-			text: status.textContent,
-			hidden: status.hidden,
-			warning: status.classList.contains('has-warning'),
-			iconHidden: status.querySelector<HTMLElement>('.codicon-warning')?.hidden,
-		});
+		const snapshot = () => ({ environments: environments(container), items: statusItems(container) });
 		const informational = snapshot();
 		const disconnected: IAutomationProviderDescriptor = { id: 'wsl', label: 'WSL', unavailableReasonCode: 'disconnected' };
-		automations.unavailableProviders.set([disconnected, { id: 'old', label: 'Old host', unavailableReasonCode: 'incompatible' }], undefined);
+		automations.unavailableProviders.set([tunnel, disconnected, { id: 'old', label: 'Old host', unavailableReasonCode: 'incompatible' }], undefined);
 		const mixed = snapshot();
-		automations.unavailableProviders.set([disconnected], undefined);
+		automations.unavailableProviders.set([tunnel, disconnected], undefined);
 
 		assert.deepStrictEqual({ informational, mixed, disconnectedAgain: snapshot() }, {
-			informational: { text: '0/1 remotes connected', hidden: false, warning: false, iconHidden: true },
-			mixed: { text: '0/1 remotes connected The agent host needs to be updated to use automations on Old host.', hidden: false, warning: true, iconHidden: false },
-			disconnectedAgain: { text: '0/1 remotes connected', hidden: false, warning: false, iconHidden: true },
+			informational: { environments: '0/1', items: [] },
+			mixed: { environments: '0/1', items: ['warning: Old host needs an update'] },
+			disconnectedAgain: { environments: '0/1', items: [] },
 		});
 	});
 
