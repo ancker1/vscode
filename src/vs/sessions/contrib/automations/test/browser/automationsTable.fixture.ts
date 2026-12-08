@@ -30,7 +30,7 @@ const sampleResults = {
 		outcome: 'needsAttention',
 		summary: 'Two pull requests need a reviewer before they can merge.',
 		pullRequest: { title: '#4821 Fix flaky triage test', url: 'https://github.com/microsoft/vscode/pull/4821' },
-		preview: { title: 'Nightly variations lab', url: 'http://127.0.0.1:4173/' },
+		preview: { title: 'Docs site preview', url: 'http://localhost:4173/' },
 		media: { title: 'Walkthrough.mp4', path: '/tmp/walkthrough.mp4' },
 		files: { count: 3, additions: 42, deletions: 7 },
 	},

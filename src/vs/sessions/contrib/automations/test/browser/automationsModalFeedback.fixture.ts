@@ -43,7 +43,7 @@ const triagePrompt = [
 ].join(' ');
 
 /**
- * A synthetic catalogue with every state the R15 feedback covers. Names, prompts, schedules and runs are
+ * A synthetic catalogue with every state the modal shows. Names, prompts, schedules and runs are
  * invented; with the fixture clock (Thursday 5:00 AM Pacific) each run falls on its own schedule.
  */
 function feedbackData(now: number) {
