@@ -30,6 +30,7 @@ import { localize, localize2 } from '../../../../nls.js';
 import { EditorContextKeys } from '../../../../editor/common/editorContextKeys.js';
 import { MenuWorkbenchToolBar } from '../../../../platform/actions/browser/toolbar.js';
 import { Action2, registerAction2 } from '../../../../platform/actions/common/actions.js';
+import { cloudSandboxAddress } from '../../../../platform/agentHost/common/cloudSandboxAgentHost.js';
 import { IExtensionRemoteAgentHostsService } from '../../../../platform/agentHost/common/extensionRemoteAgentHosts.js';
 import { IMissionControlEnvironmentService } from '../../../../platform/agentHost/common/missionControlEnvironment.js';
 import { agentHostAuthority } from '../../../../platform/agentHost/common/agentHostUri.js';
@@ -72,7 +73,8 @@ import { automationRunWithLocalProgress, isLocalAutomationRunStarting } from '..
 import { IAutomationTemplate, readAutomationTemplates } from '../../sessions/browser/views/automationTemplates.js';
 import { AutomationCommands } from './automationCommands.js';
 import { AutomationImportDropTarget } from './automationImportDropTarget.js';
-import { AutomationDialogService, setAutomationDialogInlineHost } from './automationDialogService.js';
+import { setAutomationDialogInlineHost } from './automationDialogService.js';
+import { DefaultAutomationDialogService } from './defaultAutomationDialogService.js';
 import { withAutomationDialogPersistenceTelemetry } from './automationTelemetry.js';
 import { IAutomationRunDispatch } from '../../../../workbench/contrib/chat/common/automations/automationRunner.js';
 import { ITelemetryService } from '../../../../platform/telemetry/common/telemetry.js';
@@ -388,7 +390,7 @@ export class AutomationsModalWidget extends Disposable implements IVerticalSashL
 		if (this.sampleService) {
 			// Prototype only: forms opened over the sample catalogue read and save sample automations.
 			scopedServices.set(ISessionsManagementService, createSampleSessionsManagementService(sessionsManagementService));
-			scopedServices.set(IAutomationDialogService, new SyncDescriptor(AutomationDialogService));
+			scopedServices.set(IAutomationDialogService, new SyncDescriptor(DefaultAutomationDialogService));
 		}
 		const scopedInstantiationService = this.scopedInstantiationService = this._register(instantiationService.createChild(scopedServices));
 		AutomationsModalContext.bindTo(scopedContext).set(true);
@@ -786,7 +788,7 @@ export class AutomationsModalWidget extends Disposable implements IVerticalSashL
 			const managementEnabled = !!configurationService.getValue<boolean>(RemoteAgentHostsEnabledSettingId)
 				&& !!configurationService.getValue<boolean>(ENVIRONMENT_PICKER_SETTING)
 				&& !!configurationService.getValue<boolean>(ENVIRONMENT_PICKER_MANAGE_REMOTES_SETTING);
-			const remoteStatus = getAutomationRemoteStatusPresentation(unavailableProviders, remoteAgentHostService.configuredEntries, missionControlEnvironmentService.hosts.read(reader).map(host => host.id), managementEnabled);
+			const remoteStatus = getAutomationRemoteStatusPresentation(unavailableProviders, remoteAgentHostService.configuredEntries, managementEnabled);
 			// Remote Environments reconnects tunnels, SSH, WSL, extension hosts and dev containers, but doesn't list hosts
 			// added by address in chat.remoteAgentHosts, so Manage Remotes isn't offered for those. An SSH host, WSL
 			// distribution or extension host the user disconnected there keeps its provider without a configured entry,
@@ -803,15 +805,18 @@ export class AutomationsModalWidget extends Disposable implements IVerticalSashL
 				tunnels: remoteStatus.tunnelEntries.length,
 				connected: getConnectedAutomationRemoteCount(remoteStatus.tunnelEntries, remoteAgentHostService.connections),
 				unavailable: remoteStatus.visibleUnavailableProviders,
-				remoteUnavailable: remoteStatus.visibleUnavailableProviders.some(provider => remoteProviderIds.has(provider.id)),
+				// A disconnected remote isn't a warning, but Manage Remotes still reconnects it. Dev tunnels count in the remote count instead.
+				remoteUnavailable: unavailableProviders.some(provider => remoteProviderIds.has(provider.id) && !remoteStatus.replacedTunnelProviderIds.has(provider.id)),
 				cloudDisabled: configurationService.getValue<boolean>(CHAT_CLOUD_AUTOMATIONS_ENABLED_SETTING) === false,
 			};
 			const { tunnels, connected, remoteUnavailable } = this.remoteStatus;
 			this.canManageRemotes.set(managementEnabled && (connected < tunnels || remoteUnavailable), undefined);
 			const tunnelProviderIds = new Set(remoteStatus.tunnelEntries.map(entry => `agenthost-${agentHostAuthority(getEntryAddress(entry))}`));
+			// GitHub Environments start on demand, so the environments list leaves out the ones that aren't connected.
+			const githubEnvironmentProviderIds = new Set(missionControlEnvironmentService.hosts.read(reader).map(host => `agenthost-${agentHostAuthority(cloudSandboxAddress(host.id))}`));
 			this.environments = this.sampleService
 				? this.getSampleEnvironments(this.sampleService.environments.read(reader))
-				: this.getEnvironments(automationService.availableProviders.read(reader), unavailableProviders.filter(provider => !remoteStatus.ignoredGitHubEnvironmentProviderIds.has(provider.id)), new Set([...remoteProviderIds, ...tunnelProviderIds]));
+				: this.getEnvironments(automationService.availableProviders.read(reader), unavailableProviders.filter(provider => provider.unavailableReasonCode !== 'disconnected' || !githubEnvironmentProviderIds.has(provider.id)), new Set([...remoteProviderIds, ...tunnelProviderIds]));
 			this.renderRows();
 			this.renderEnvironmentsPopover?.();
 			this.restoreSelection(catalogueState === 'ready');

@@ -306,7 +306,7 @@ function createSessionsManagementService(
 	const chatService = disposables.add(new TestChatService());
 	const providersService = provider instanceof TestSessionsProvidersService || provider instanceof SessionsProvidersService ? provider : new TestSessionsProvidersService(Array.isArray(provider) ? provider : [provider]);
 	const contextKeyService = disposables.add(new MockContextKeyService());
-	const customViewService = disposables.add(new CustomViewService(new NullLogService(), disposables.add(new InMemoryStorageService())));
+	const customViewService = disposables.add(new CustomViewService(new NullLogService(), storageOverride ?? disposables.add(new InMemoryStorageService())));
 	const canvasService = new TestWindowCanvasService(customViewService);
 	const layoutService = createSessionLayoutService();
 
@@ -4790,6 +4790,22 @@ suite('SessionsManagementService', () => {
 		});
 	});
 
+	test('records explicit custom view opens as navigation, but not restored ones', async () => {
+		const session = stubSession({ sessionId: 'active', providerId: 'test' });
+		const storage = disposables.add(new InMemoryStorageService());
+		storage.store('sessions.activeCustomView', 'test.customView', StorageScope.WORKSPACE, StorageTarget.MACHINE);
+		const { customViewService, view } = createSessionsManagementService(session, disposables, undefined, undefined, undefined, undefined, undefined, storage);
+
+		disposables.add(customViewService.registerCustomView({ id: 'test.customView', ctor: new SyncDescriptor(TestCustomView) }));
+		const restored = { view: customViewService.activeCustomViewOpen.get()?.source, navigated: view.navigationRequest.get() !== undefined };
+		customViewService.showCustomView('test.customView');
+
+		assert.deepStrictEqual({ restored, explicitNavigated: view.navigationRequest.get() !== undefined }, {
+			restored: { view: 'restore', navigated: false },
+			explicitNavigated: true,
+		});
+	});
+
 	test('explicit session navigation dismisses the custom view', async () => {
 		const isArchived = observableValue('isArchived', false);
 		const session = stubSession({ sessionId: 'active', providerId: 'test', isArchived });
@@ -6392,12 +6408,15 @@ suite('SessionsManagementService', () => {
 			// As an editor window trusts a workspace: its saved file with its folders, not an untitled one's
 			savedWorkspace: await open(true, undefined, { uri: URI.file('/ab.code-workspace'), name: 'ab', folders: [alpha, beta] }),
 			untitledWorkspace: await open(true, undefined, { uri: URI.file('/untitled-workspaces/1/workspace.code-workspace'), name: 'ab', folders: [alpha, beta] }),
+			// The Agents window wrote it itself, so only its folders are asked for
+			ownedWorkspace: await open(true, undefined, { uri: URI.file('/AgentsWorkspaces/1/AB.code-workspace'), name: 'AB', folders: [alpha, beta] }),
 			oneFolder: await open(true, undefined),
 			declined: await open(false, [alpha, beta]),
 		}, {
 			folders: { requests: [{ uris: ['/alpha', '/beta'], workspaceFile: undefined, messages: true }], trustDeclined: false, created: true },
 			savedWorkspace: { requests: [{ uris: ['/alpha', '/beta'], workspaceFile: '/ab.code-workspace', messages: true }], trustDeclined: false, created: true },
 			untitledWorkspace: { requests: [{ uris: ['/alpha', '/beta'], workspaceFile: undefined, messages: true }], trustDeclined: false, created: true },
+			ownedWorkspace: { requests: [{ uris: ['/alpha', '/beta'], workspaceFile: undefined, messages: true }], trustDeclined: false, created: true },
 			oneFolder: { requests: [{ uris: ['/alpha'], workspaceFile: undefined, messages: true }], trustDeclined: false, created: true },
 			declined: { requests: [{ uris: ['/alpha', '/beta'], workspaceFile: undefined, messages: true }], trustDeclined: true, created: false },
 		});
@@ -6436,10 +6455,12 @@ suite('SessionsManagementService', () => {
 			partiallyTrustedFolders: await run([alpha], { folders: [alpha, beta] }),
 			untrustedWorkspaceFile: await run([alpha, beta], { workspaceConfig: { uri: savedFile, name: 'ab', folders: [alpha, beta] } }),
 			fullyTrusted: await run([alpha, beta, savedFile], { workspaceConfig: { uri: savedFile, name: 'ab', folders: [alpha, beta] } }),
+			untrustedOwnedWorkspaceFile: await run([alpha, beta], { workspaceConfig: { uri: URI.file('/AgentsWorkspaces/1/AB.code-workspace'), name: 'AB', folders: [alpha, beta] } }),
 		}, {
 			untrustedFolder: { prompts: 0, trustDeclined: false, trustRequired: true, created: false },
 			partiallyTrustedFolders: { prompts: 0, trustDeclined: false, trustRequired: true, created: false },
 			untrustedWorkspaceFile: { prompts: 0, trustDeclined: false, trustRequired: true, created: false },
+			untrustedOwnedWorkspaceFile: { prompts: 0, trustDeclined: false, trustRequired: undefined, created: true },
 			fullyTrusted: { prompts: 0, trustDeclined: false, trustRequired: undefined, created: true },
 		});
 	});
