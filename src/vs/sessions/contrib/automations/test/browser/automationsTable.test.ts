@@ -64,7 +64,8 @@ suite('Automations modal table', () => {
 		}
 	}
 
-	function setup(applyCommand = false, initialAutomations?: readonly IAutomationDescriptor[], remoteAgentHostService: IRemoteAgentHostService = new TableRemoteService()) {
+	/** The modal as it opens, on Session history. */
+	function openModal(applyCommand = false, initialAutomations?: readonly IAutomationDescriptor[], remoteAgentHostService: IRemoteAgentHostService = new TableRemoteService()) {
 		const container = dom.append(dom.getActiveDocument().body, dom.$('div'));
 		container.style.width = '1100px';
 		container.style.height = '560px';
@@ -189,6 +190,13 @@ suite('Automations modal table', () => {
 			};
 		};
 		return { container, widget, automations, commands, configurationService, contextKeyService, menuService, contextMenus, editDialogs, updates, errors, runs, click, clickCategory, names, filter, sortBy, openContextMenu, historyServices, openedRuns, runOpened: runOpened.p, failures, dispatch, agentDrafts: () => agentDrafts, extensionHosts, wslDistros, storageService: services.get(IStorageService) };
+	}
+
+	/** The modal with its table open, the way a person gets there: All automations in the sidebar. */
+	function setup(applyCommand = false, initialAutomations?: readonly IAutomationDescriptor[], remoteAgentHostService: IRemoteAgentHostService = new TableRemoteService()) {
+		const fixture = openModal(applyCommand, initialAutomations, remoteAgentHostService);
+		fixture.clickCategory('all');
+		return fixture;
 	}
 
 	const remoteRecoveries = ['Reconnect it in Manage Remotes, or select Refresh to check again.', 'Reconnect remotes in Manage Remotes, or select Refresh to check again.', 'Select Refresh to check again.'];
