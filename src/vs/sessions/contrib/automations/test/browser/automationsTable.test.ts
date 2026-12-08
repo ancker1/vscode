@@ -50,7 +50,7 @@ import { SessionStatus } from '../../../../../workbench/services/sessions/common
 import { AutomationDisableConditionKind } from '../../../../../platform/agentHost/common/state/protocol/channels-automation/state.js';
 import { SessionItemIsAutomationContext, SessionItemIsInSessionsListContext } from '../../../../../workbench/contrib/sessions/browser/views/sessionsListCommon.js';
 import { SessionIsArchivedContext } from '../../../../../workbench/contrib/sessions/common/contextkeys.js';
-import { HIDE_AUTOMATION_SESSION_FROM_LIST_COMMAND_ID, OPEN_REMOTES_EDITOR_COMMAND_ID, SHOW_AUTOMATION_SESSION_IN_LIST_COMMAND_ID } from '../../../../../workbench/contrib/sessions/common/sessionCommands.js';
+import { HIDE_AUTOMATION_SESSION_FROM_LIST_COMMAND_ID, SHOW_AUTOMATION_SESSION_IN_LIST_COMMAND_ID } from '../../../../../workbench/contrib/sessions/common/sessionCommands.js';
 
 suite('Automations modal table', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
@@ -201,6 +201,20 @@ suite('Automations modal table', () => {
 
 	const remoteRecoveries = ['Reconnect it in Manage Remotes, or select Refresh to check again.', 'Reconnect remotes in Manage Remotes, or select Refresh to check again.', 'Select Refresh to check again.'];
 
+	/** Refresh and catalogue errors reach the top bar only when there are cloud automations. */
+	const cloudDaily = tableAutomation('cloud', 'Cloud daily', { target: { kind: 'workspace', folderUri: URI.file('C:\\workspaces\\sample'), providerId: 'cloud', isolation: { kind: 'default' } } });
+
+	/** The top bar's status items, each as its severity and text. */
+	function statusItems(container: HTMLElement): string[] {
+		return [...container.querySelectorAll('.automations-modal-topbar-status-item')].map(item => `${['progress', 'info', 'warning', 'error'].find(severity => item.classList.contains(severity))}: ${item.textContent}`);
+	}
+
+	/** The environments button's label, such as the connected remote count, or undefined while it is hidden. */
+	function environments(container: HTMLElement): string | undefined {
+		const button = container.querySelector<HTMLElement>('.automations-modal-remotes');
+		return button && !button.hidden ? button.textContent?.trim() : undefined;
+	}
+
 	/** Turns on remote management, which Manage Remotes needs. */
 	async function enableRemoteManagement(configurationService: TestConfigurationService): Promise<void> {
 		const settings = [RemoteAgentHostsEnabledSettingId, ENVIRONMENT_PICKER_SETTING, ENVIRONMENT_PICKER_MANAGE_REMOTES_SETTING];
@@ -215,13 +229,14 @@ suite('Automations modal table', () => {
 		});
 	}
 
-	/** Reports the hosts as disconnected and returns the top bar's items, its visible Manage Remotes and its recovery sentence. */
+	/** Reports the hosts as disconnected and returns the top bar's items, its visible Manage Remotes, its recovery sentence and the environments button. */
 	function disconnectHosts({ container, widget, automations }: ReturnType<typeof setup>, ...hosts: readonly { readonly name: string; readonly address: string }[]) {
 		automations.unavailableProviders.set(hosts.map(host => ({ id: `agenthost-${agentHostAuthority(host.address)}`, label: host.name, unavailableReasonCode: 'disconnected' })), undefined);
 		return {
-			items: [...container.querySelectorAll('.automations-modal-topbar-status-item')].map(item => item.textContent),
+			items: statusItems(container),
 			manageRemotes: [...container.querySelectorAll<HTMLElement>('.automations-modal-topbar-status-link')].filter(link => link.getClientRects().length > 0).length,
 			recovery: widget.getAccessibilityContent().split('\n').find(line => remoteRecoveries.includes(line)),
+			environments: environments(container),
 		};
 	}
 
@@ -508,7 +523,14 @@ suite('Automations modal table', () => {
 		automations.runs.set([], undefined);
 		automations.catalogueState.set('unavailable', undefined);
 		container.querySelector<HTMLElement>('.automations-modal-table .monaco-list-row')!.click();
-		assert.deepStrictEqual(container.querySelector('.automations-modal-history-message')?.textContent, 'Some sessions may be unavailable.');
+		const history = () => ({ hidden: container.querySelector<HTMLElement>('.automations-modal-history')!.hidden, message: container.querySelector('.automations-modal-history-message')?.textContent });
+		const unavailable = history();
+		automations.catalogueState.set('ready', undefined);
+		// A list that may be missing sessions says nothing rather than "No sessions yet."; an empty one hides.
+		assert.deepStrictEqual({ unavailable, empty: history() }, {
+			unavailable: { hidden: false, message: '' },
+			empty: { hidden: true, message: 'No sessions yet.' },
+		});
 	});
 
 	test('Edit opens the latest clicked definition and cancellation makes no update', async () => {
@@ -655,16 +677,18 @@ suite('Automations modal table', () => {
 	});
 
 	test('enabled ordering uses state rather than translated labels', () => {
-		const { widget, names, filter, sortBy } = setup();
+		const { container, widget, names, filter } = setup();
 		filter('all');
 		widget.localizeEnabledLabels();
-		sortBy('On');
-		const enabledFirst = names();
-		sortBy('On');
-		// Within each group the most recently run automation comes first, in both directions.
-		assert.deepStrictEqual({ enabledFirst, disabledFirst: names() }, {
-			enabledFirst: ['Bravo daily', 'Alpha manual', 'Charlie shared'],
-			disabledFirst: ['Charlie shared', 'Bravo daily', 'Alpha manual'],
+		// The Enabled column doesn't sort: the Enabled and Disabled filters sort out the switches instead.
+		const header = [...container.querySelectorAll<HTMLElement>('.automations-modal-table .monaco-table-th')].find(header => header.textContent === 'Enabled');
+		filter('disabled');
+		const disabled = names();
+		filter('enabled');
+		assert.deepStrictEqual({ sortable: header && !!header.querySelector('button'), enabled: names(), disabled }, {
+			sortable: false,
+			enabled: ['Alpha manual', 'Bravo daily'],
+			disabled: ['Charlie shared'],
 		});
 	});
 
@@ -688,6 +712,8 @@ suite('Automations modal table', () => {
 		}));
 		const { openContextMenu, click, commands } = setup();
 		click('Modal Button');
+		// The modal's action runner checks for a sample action first, so the command runs a moment later.
+		await timeout(0);
 		const ids = openContextMenu(0).getActions().map(action => action.id);
 		assert.deepStrictEqual({
 			modalHasAction: ids.includes('test.modalAction'),
@@ -738,11 +764,12 @@ suite('Automations modal table', () => {
 		});
 	});
 
-	test('create/import submenu uses real contributions instead of an embedded action list', () => {
+	test('create/import submenu uses real contributions instead of an embedded action list', async () => {
 		const { container, commands } = setup(false, []);
 		const manual = container.querySelector<HTMLElement>('.monaco-button-dropdown .monaco-text-button');
 		assert.ok(manual);
 		manual.click();
+		await timeout(0);
 		assert.deepStrictEqual({ label: manual.textContent, command: commands.at(-1)?.id }, {
 			label: 'Create Manually', command: 'sessionsView.newAutomation',
 		});
@@ -1015,34 +1042,27 @@ suite('Automations modal table', () => {
 		filter('disabled');
 		const disabled = names();
 		filter('all');
+		// The one-time automation is a scheduled message, so the list leaves it out.
 		assert.deepStrictEqual({ initial, disabled, all: names(), segments: segments(), mutations: [...commands.map(command => command.id), ...updates.map(update => update.id)] }, {
-			initial: { segments: ['Enabled2 true', 'Disabled2 false', 'All4 false'], names: ['On daily', 'Remote daily'] },
-			disabled: ['Off daily', 'Ran once'],
-			all: ['Off daily', 'On daily', 'Ran once', 'Remote daily'],
-			segments: ['Enabled2 false', 'Disabled2 false', 'All4 true'],
+			initial: { segments: ['All3 false', 'Enabled2 true', 'Disabled1 false'], names: ['On daily', 'Remote daily'] },
+			disabled: ['Off daily'],
+			all: ['Off daily', 'On daily', 'Remote daily'],
+			segments: ['All3 true', 'Enabled2 false', 'Disabled1 false'],
 			mutations: [],
 		});
 	});
 
-	test('the On column keeps the real state of locked automations and shows one-time automations that ran as ran', () => {
-		const { container, filter, row } = setupStates();
+	test('the Enabled column keeps the real state of locked automations, and one-time automations stay out of the table', () => {
+		const { filter, row } = setupStates();
 		filter('all');
 		const remoteSwitch = row('Remote daily')!.querySelector<HTMLElement>('[role="switch"]')!;
-		const once = row('Ran once')!;
-		once.click();
 		assert.deepStrictEqual({
 			remote: { checked: remoteSwitch.getAttribute('aria-checked'), disabled: remoteSwitch.hasAttribute('disabled'), label: remoteSwitch.getAttribute('aria-label') },
-			once: {
-				switches: once.querySelectorAll('[role="switch"]').length,
-				shown: once.querySelector('.automations-modal-cell-none')?.textContent,
-				schedule: once.querySelectorAll('.automations-modal-cell')[1]?.textContent?.startsWith('Ran once on '),
-				summary: once.getAttribute('aria-label')?.includes('Ran once. This one-time automation already ran on '),
-				panelSwitchHidden: container.querySelector<HTMLElement>('.automations-modal-panel-enablement .monaco-switch')?.hidden,
-				runNow: container.querySelector<HTMLElement>('.automations-modal-detail-actions .monaco-button')?.classList.contains('disabled'),
-			},
+			// One-time automations are scheduled messages, which belong in the sessions list.
+			onceListed: !!row('Ran once'),
 		}, {
 			remote: { checked: 'true', disabled: true, label: 'Automation Remote daily. On. It is still enabled on Dev Box. Reconnect to see its current state or change it.' },
-			once: { switches: 0, shown: '\u2014', schedule: true, summary: true, panelSwitchHidden: true, runNow: true },
+			onceListed: false,
 		});
 	});
 
@@ -1074,9 +1094,9 @@ suite('Automations modal table', () => {
 			const after = view();
 			widget.dispose();
 			assert.deepStrictEqual({ before, saved, after, definitions: automations.automations.get().map(automation => `${automation.id}:${automation.enabled}`), mutations: [...commands.map(command => command.id), ...updates.map(update => update.id)] }, {
-				before: { segments: ['Enabled2', 'Disabled1', 'All3'], enabled: ['Expiring daily', 'On daily'], disabled: ['Expired remote'] },
+				before: { segments: ['All3', 'Enabled2', 'Disabled1'], enabled: ['Expiring daily', 'On daily'], disabled: ['Expired remote'] },
 				saved: { checked: 'true', disabled: true, label: 'Automation Expired remote. Ended. Its end date passed on May 12, 2026, so it no longer runs on its schedule. Reconnect to Dev Box to see its current state or change it.' },
-				after: { segments: ['Enabled1', 'Disabled2', 'All3'], enabled: ['On daily'], disabled: ['Expired remote', 'Expiring daily'] },
+				after: { segments: ['All3', 'Enabled1', 'Disabled2'], enabled: ['On daily'], disabled: ['Expired remote', 'Expiring daily'] },
 				definitions: ['on:true', 'expired:true', 'expiring:true'],
 				mutations: [],
 			});
@@ -1092,8 +1112,9 @@ suite('Automations modal table', () => {
 			{ id: 'alpha-run', automationId: 'alpha', status: 'completed', trigger: 'manual', startedAt: '2026-01-01T09:00:00Z' },
 		], undefined);
 		filter('all');
+		// Enabled has no sort control (the filters sort out the switches) and the actions column has no title.
 		const headers = () => [...container.querySelectorAll<HTMLElement>('.automations-modal-table .monaco-table-th')]
-			.map(header => `${header.textContent}:${header.getAttribute('aria-sort') ?? '-'}:${header.querySelector('button')!.tabIndex}`);
+			.map(header => `${header.textContent || header.getAttribute('aria-label')}:${header.getAttribute('aria-sort') ?? '-'}:${header.querySelector('button')?.tabIndex ?? '-'}`);
 		const initial = headers();
 		sortBy('Last run');
 		const newest = { names: names(), headers: headers() };
@@ -1113,20 +1134,23 @@ suite('Automations modal table', () => {
 		const header = container.querySelector('.automations-modal-table .monaco-table-th')!;
 		assert.deepStrictEqual({
 			initial, newest, oldest, focused: focused?.textContent,
-			enter: { names: names(), sorted: headers().at(-1), handled: enter.defaultPrevented },
+			enter: { names: names(), sorted: headers().filter(header => /:(a|de)scending:/.test(header)), handled: enter.defaultPrevented },
 			structure: { row: header.parentElement?.closest('[role]')?.getAttribute('role'), table: header.closest('[role="table"]')?.getAttribute('aria-label') },
 		}, {
-			initial: ['Name:ascending:0', 'Schedule:-:-1', 'Runs on:-:-1', 'Last run:-:-1', 'On:-:-1'],
-			newest: { names: ['Bravo daily', 'Alpha manual', 'Charlie shared'], headers: ['Name:-:-1', 'Schedule:-:-1', 'Runs on:-:-1', 'Last run:descending:0', 'On:-:-1'] },
+			initial: ['Name:ascending:0', 'Schedule:-:-1', 'Runs on:-:-1', 'Last run:-:-1', 'Enabled:-:-', 'Actions:-:-'],
+			newest: { names: ['Bravo daily', 'Alpha manual', 'Charlie shared'], headers: ['Name:-:-1', 'Schedule:-:-1', 'Runs on:-:-1', 'Last run:descending:0', 'Enabled:-:-', 'Actions:-:-'] },
 			oldest: ['Alpha manual', 'Bravo daily', 'Charlie shared'],
-			focused: 'On',
-			enter: { names: ['Bravo daily', 'Alpha manual', 'Charlie shared'], sorted: 'On:descending:0', handled: true },
+			// Right Arrow from the last header that sorts wraps around to the first.
+			focused: 'Name',
+			enter: { names: ['Alpha manual', 'Bravo daily', 'Charlie shared'], sorted: ['Name:ascending:0'], handled: true },
 			structure: { row: 'row', table: 'Automation columns' },
 		});
 	});
 
 	test('the top bar shows each problem with a way to recover and refreshes one request at a time', async () => {
 		const { container, automations, click } = setup();
+		// Refresh reaches GitHub for cloud automations, so its failure shows when there are some.
+		automations.automations.set([...automations.automations.get(), cloudDaily], undefined);
 		const requests: DeferredPromise<void>[] = [];
 		automations.foregroundRefresh = () => {
 			const request = new DeferredPromise<void>();
@@ -1134,87 +1158,70 @@ suite('Automations modal table', () => {
 			return request.p;
 		};
 		automations.unavailableProviders.set([{ id: 'local', label: 'This Computer', unavailableReasonCode: 'disconnected' }], undefined);
-		const items = () => [...container.querySelectorAll('.automations-modal-topbar-status-item')].map(item => `${item.classList.contains('error') ? 'error' : 'warning'}: ${item.textContent}`);
 		const refresh = container.querySelector<HTMLElement>('.automations-modal-refresh')!;
-		const disconnected = items();
+		const disconnected = statusItems(container);
 		click('Refresh Automations');
 		click('Refreshing Automations');
 		const busy = { requests: requests.length, busy: refresh.getAttribute('aria-busy'), disabled: refresh.classList.contains('disabled') };
 		await requests[0].error(new Error('Network unreachable'));
 		await timeout(0);
-		const failed = items();
+		const failed = statusItems(container);
 		click('Refresh Automations');
 		await requests[1].complete();
 		await timeout(0);
-		assert.deepStrictEqual({ disconnected, busy, failed, recovered: items(), oldWarnings: container.querySelector('.automations-modal-warnings') }, {
-			disconnected: ['warning: This Computer is disconnected'],
+		// A disconnected host isn't a problem: it keeps its automations and reconnects from the environments button.
+		assert.deepStrictEqual({ disconnected, busy, failed, recovered: statusItems(container), oldWarnings: container.querySelector('.automations-modal-warnings') }, {
+			disconnected: [],
 			busy: { requests: 1, busy: 'true', disabled: true },
-			failed: ['error: Couldn\'t refresh automations', 'warning: This Computer is disconnected'],
-			recovered: ['warning: This Computer is disconnected'],
+			failed: ['error: Couldn\'t refresh automations'],
+			recovered: [],
 			oldWarnings: null,
 		});
 	});
 
-	test('when sessions can\'t all be shown, the Sessions page offers the top bar\'s guarded Refresh and Manage Remotes', async () => {
+	test('when sessions can\'t all be shown, the Sessions page says so without its own Refresh or Manage Remotes', async () => {
 		const devBox: IRemoteAgentHostEntry = { name: 'Dev Box', connection: { type: RemoteAgentHostEntryType.Tunnel, tunnelId: 'dev-box', clusterId: 'test' } };
-		const { container, automations, configurationService, commands } = setup(false, undefined, new TableRemoteService([devBox]));
+		const { container, automations, configurationService } = setup(false, undefined, new TableRemoteService([devBox]));
 		await enableRemoteManagement(configurationService);
-		const requests: DeferredPromise<void>[] = [];
-		automations.foregroundRefresh = () => {
-			const request = new DeferredPromise<void>();
-			requests.push(request);
-			return request.p;
-		};
-		const shown = (root: Element, selector: string) => [...root.querySelectorAll<HTMLElement>(selector)]
-			.filter(element => element.getClientRects().length > 0)
-			.map(element => element.getAttribute('aria-busy') === 'true' ? `${element.textContent} (busy)` : element.textContent);
-		const topbar = shown(container, '.automations-modal-topbar-status-link');
 		container.querySelector<HTMLElement>('.automations-modal-nav-item[data-page="runs"]')!.click();
 		const page = container.querySelector<HTMLElement>('.automations-modal-runs-page')!;
-		const sessions = () => ({ message: page.querySelector('.automations-modal-history-message')?.textContent, actions: shown(page, '.automations-modal-history-recovery-link') });
-		const link = (index: number): HTMLElement | undefined => page.querySelectorAll<HTMLElement>('.automations-modal-history-recovery-link')[index];
+		// Refresh, and the environments button that offers Manage Remotes, stay in the automations page's top bar.
+		const sessions = () => ({
+			message: page.querySelector('.automations-modal-history-message')?.textContent,
+			actions: [...page.querySelectorAll<HTMLElement>('.automations-modal-history-notice .monaco-button')].map(button => button.textContent),
+		});
 		const settled = sessions();
 		automations.historyState.set('error', undefined);
 		const failed = sessions();
-		link(0)?.click();
-		link(0)?.click();
-		const refreshing = { ...sessions(), requests: requests.length, topbarHidden: shown(container, '.automations-modal-refresh').length === 0 };
-		await requests.at(0)?.complete();
-		await timeout(0);
-		const stillFailing = sessions();
 		automations.historyState.set('ready', undefined);
 		const recovered = sessions();
 		automations.catalogueState.set('unavailable', undefined);
 		const incomplete = sessions();
-		link(1)?.click();
-		await timeout(0);
-		const failure = 'Sessions couldn\'t be refreshed. Showing the sessions available.';
-		assert.deepStrictEqual({ topbar, settled, failed, refreshing, stillFailing, recovered, incomplete, commands: commands.map(command => command.id) }, {
-			topbar: ['Manage Remotes'],
+		assert.deepStrictEqual({ settled, failed, recovered, incomplete, topbarHidden: container.querySelector<HTMLElement>('.automations-modal-topbar')!.hidden }, {
 			settled: { message: 'These sessions aren\'t available yet.', actions: [] },
-			failed: { message: failure, actions: ['Refresh', 'Manage Remotes'] },
-			refreshing: { message: failure, actions: ['Refreshing... (busy)', 'Manage Remotes'], requests: 1, topbarHidden: true },
-			stillFailing: { message: failure, actions: ['Refresh', 'Manage Remotes'] },
+			failed: { message: 'Sessions couldn\'t be refreshed. Showing the sessions available.', actions: [] },
 			recovered: { message: 'These sessions aren\'t available yet.', actions: [] },
-			incomplete: { message: 'Some sessions may be unavailable.', actions: ['Refresh', 'Manage Remotes'] },
-			commands: ['workbench.action.closeModalEditor', OPEN_REMOTES_EDITOR_COMMAND_ID],
+			incomplete: { message: '', actions: [] },
+			topbarHidden: true,
 		});
 	});
 
-	test('Manage Remotes is offered for remotes that Remote Environments reconnects, not for a host added by address, and its recovery fits one or several hosts', async () => {
+	test('a disconnected remote is counted by the environments button instead of warning, whether Remote Environments reconnects it or it was added by address', async () => {
 		const byAddress: IRemoteAgentHostEntry = { name: 'Lab Host', connection: { type: RemoteAgentHostEntryType.WebSocket, address: 'ws://127.0.0.1:47571' } };
 		const fromExtension: IRemoteAgentHostEntry = { name: 'Sim Box', connection: { type: RemoteAgentHostEntryType.Extension, address: 'ws://127.0.0.1:47581', extensionId: 'test.sim', extensionDisplayName: 'Sim' } };
 		const fixture = setup(false, undefined, new TableRemoteService([byAddress, fromExtension]));
 		await enableRemoteManagement(fixture.configurationService);
 		const host = (entry: IRemoteAgentHostEntry) => ({ name: entry.name, address: getEntryAddress(entry) });
+		// The top bar has no Manage Remotes of its own: the environments popover connects a remote and links to it.
+		const quiet = { items: [], manageRemotes: 0, recovery: undefined };
 		assert.deepStrictEqual({ byAddress: disconnectHosts(fixture, host(byAddress)), fromExtension: disconnectHosts(fixture, host(fromExtension)), both: disconnectHosts(fixture, host(byAddress), host(fromExtension)) }, {
-			byAddress: { items: ['Lab Host is disconnected'], manageRemotes: 0, recovery: 'Select Refresh to check again.' },
-			fromExtension: { items: ['Sim Box is disconnected'], manageRemotes: 1, recovery: 'Reconnect it in Manage Remotes, or select Refresh to check again.' },
-			both: { items: ['2 hosts are unavailable'], manageRemotes: 1, recovery: 'Reconnect remotes in Manage Remotes, or select Refresh to check again.' },
+			byAddress: { ...quiet, environments: '0/1' },
+			fromExtension: { ...quiet, environments: '0/1' },
+			both: { ...quiet, environments: '0/2' },
 		});
 	});
 
-	test('Manage Remotes is offered for an SSH host, WSL distribution or extension host the user disconnected in Remote Environments', async () => {
+	test('an SSH host, WSL distribution or extension host the user disconnected in Remote Environments is counted by the environments button instead of warning', async () => {
 		const fixture = setup();
 		await enableRemoteManagement(fixture.configurationService);
 		// None of them has a configured entry: Remote Environments lists them from saved SSH hosts, cached distributions and extension registrations.
@@ -1223,15 +1230,15 @@ suite('Automations modal table', () => {
 		fixture.wslDistros.push({ distro: 'Ubuntu', name: 'Ubuntu' });
 		const extension: IExtensionRemoteAgentHost = { name: 'Simulated Dev Box', address: 'ws://127.0.0.1:47571', extensionId: 'test.sim', extensionDisplayName: 'Sim' };
 		fixture.extensionHosts.set([extension], undefined);
-		const reconnect = 'Reconnect it in Manage Remotes, or select Refresh to check again.';
+		const counted = { items: [], manageRemotes: 0, recovery: undefined, environments: '0/1' };
 		assert.deepStrictEqual({
 			ssh: disconnectHosts(fixture, { name: ssh.name, address: getEntryAddress(ssh) }),
 			wsl: disconnectHosts(fixture, { name: 'Ubuntu', address: `${WSL_ADDRESS_PREFIX}Ubuntu` }),
 			extension: disconnectHosts(fixture, extension),
 		}, {
-			ssh: { items: ['Build Server is disconnected'], manageRemotes: 1, recovery: reconnect },
-			wsl: { items: ['Ubuntu is disconnected'], manageRemotes: 1, recovery: reconnect },
-			extension: { items: ['Simulated Dev Box is disconnected'], manageRemotes: 1, recovery: reconnect },
+			ssh: counted,
+			wsl: counted,
+			extension: counted,
 		});
 	});
 
@@ -1255,10 +1262,13 @@ suite('Automations modal table', () => {
 		runAgain()!.click();
 		await timeout(100);
 		const whileStarting = { dispatched: runs.map(run => run.id), disabled: runAgain()!.classList.contains('disabled') };
-		row('Ran once')!.click();
+		// One-time automations leave the table, so their sessions are reached from Session history.
+		container.querySelector<HTMLElement>('.automations-modal-nav-item[data-page="runs"]')!.click();
 		await timeout(100);
-		const oneTime = { disabled: runAgain()?.classList.contains('disabled'), reason: widget.getAccessibilityContent().includes('One-time automations run only once, so this one can\'t run again.') };
-		runAgain()?.click();
+		const onceRunAgain = () => [...container.querySelectorAll<HTMLElement>('.automations-modal-runs-page .monaco-list-row')]
+			.find(row => row.querySelector('.session-title')?.textContent === 'Once failed')?.querySelector<HTMLElement>('.action-label.codicon-refresh');
+		const oneTime = { disabled: onceRunAgain()?.classList.contains('disabled'), reason: widget.getAccessibilityContent().includes('One-time automations run only once, so this one can\'t run again.') };
+		onceRunAgain()?.click();
 		await pending.complete({ kind: 'accepted' });
 		assert.deepStrictEqual({ whileStarting, oneTime, dispatched: runs.map(run => run.id) }, {
 			whileStarting: { dispatched: ['on'], disabled: true },
@@ -1291,7 +1301,8 @@ suite('Automations modal table', () => {
 		const sections = () => {
 			const history = container.querySelector<HTMLElement>('.automations-modal-history')!;
 			return {
-				results: [...container.querySelectorAll<HTMLElement>('.automations-modal-detail-content > section')].filter(section => section.textContent?.startsWith('Latest result')).map(section => section.hidden),
+				// The latest run's results follow its status, as links to what the run made.
+				results: container.querySelector<HTMLElement>('.automations-modal-detail-content .automations-modal-results')?.hidden,
 				history: history.hidden,
 				message: container.querySelector('.automations-modal-history-message')?.textContent,
 			};
@@ -1304,9 +1315,9 @@ suite('Automations modal table', () => {
 		historyServices.sessions.sessions = [session];
 		automations.runs.set([{ id: 'run', automationId: 'alpha', sessionResource: session.resource, status: 'completed', trigger: 'manual', startedAt: '2026-02-01T10:00:00Z' }], undefined);
 		assert.deepStrictEqual({ empty, loading, ran: sections() }, {
-			empty: { results: [true], history: true, message: 'No sessions yet.' },
-			loading: { results: [true], history: false, message: 'Loading sessions...' },
-			ran: { results: [true], history: false, message: '' },
+			empty: { results: true, history: true, message: 'No sessions yet.' },
+			loading: { results: true, history: false, message: 'Loading sessions...' },
+			ran: { results: true, history: false, message: '' },
 		});
 	});
 });

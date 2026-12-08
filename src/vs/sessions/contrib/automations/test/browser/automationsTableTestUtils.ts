@@ -9,7 +9,7 @@ import { DisposableStore, markAsSingleton } from '../../../../../base/common/lif
 import { constObservable, IObservable, observableValue } from '../../../../../base/common/observable.js';
 import { ExtUri } from '../../../../../base/common/resources.js';
 import { URI } from '../../../../../base/common/uri.js';
-import { mock } from '../../../../../base/test/common/mock.js';
+import { mock, upcastPartial } from '../../../../../base/test/common/mock.js';
 import { IAgentHostConnectionsService } from '../../../../../platform/agentHost/common/agentHostConnectionsService.js';
 import { getChatSessionArchiveActionWording } from '../../../../../platform/chat/common/sessionArchiveActions.js';
 import { TestConfigurationService } from '../../../../../platform/configuration/test/common/testConfigurationService.js';
@@ -21,7 +21,7 @@ import { IExtensionRemoteAgentHost, IExtensionRemoteAgentHostsService } from '..
 import { IRemoteAgentHostEntry, IRemoteAgentHostService } from '../../../../../platform/agentHost/common/remoteAgentHostService.js';
 import { IWSLCachedDistro, IWSLRemoteAgentHostService } from '../../../../../platform/agentHost/common/wslRemoteAgentHost.js';
 import { IAutomationDescriptor, IAutomationRun } from '../../../../../workbench/contrib/chat/common/automations/automation.js';
-import { AutomationCatalogueState, IAutomationProviderDescriptor, IAutomationRefreshOptions, IAutomationService } from '../../../../../workbench/contrib/chat/common/automations/automationService.js';
+import { AutomationCatalogueState, IAutomationProviderConfiguration, IAutomationProviderDescriptor, IAutomationRefreshOptions, IAutomationService } from '../../../../../workbench/contrib/chat/common/automations/automationService.js';
 import { IChatService } from '../../../../../workbench/contrib/chat/common/chatService/chatService.js';
 import { IChatModel } from '../../../../../workbench/contrib/chat/common/model/chatModel.js';
 import { IVoicePlaybackService } from '../../../../../workbench/contrib/chat/common/voicePlaybackService.js';
@@ -126,7 +126,10 @@ export class TableAutomationService extends mock<IAutomationService>() {
 	override canUpdateAutomation(id: string): boolean { return this.mutable && !this.locked.has(id); }
 	override canDeleteAutomation(): boolean { return this.mutable; }
 	override canRunAutomation(id: string): boolean { return this.runnable && !this.unrunnable.has(id); }
-	override getProviderConfiguration(): undefined { return undefined; }
+	/** Automations on the `cloud` provider are cloud automations. */
+	override getProviderConfiguration(providerId: string | undefined): IAutomationProviderConfiguration | undefined {
+		return providerId === 'cloud' ? upcastPartial<IAutomationProviderConfiguration>({ timeZone: 'UTC' }) : undefined;
+	}
 }
 
 export class TableRemoteService extends mock<IRemoteAgentHostService>() {
