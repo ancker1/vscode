@@ -29,6 +29,7 @@ import { Emitter, Event } from '../../../../../base/common/event.js';
 import { getErrorMessage } from '../../../../../base/common/errors.js';
 import { Schemas } from '../../../../../base/common/network.js';
 import { constObservable, IObservable, ITransaction, observableValue, transaction } from '../../../../../base/common/observable.js';
+import { isWeb } from '../../../../../base/common/platform.js';
 import { ExtUri } from '../../../../../base/common/resources.js';
 import { DisposableStore, IDisposable, toDisposable } from '../../../../../base/common/lifecycle.js';
 import { URI } from '../../../../../base/common/uri.js';
@@ -4322,11 +4323,12 @@ suite('AutomationsCardsWidget', () => {
 		});
 	});
 
-	test('exports to a local file without waiting on a remote window default, and cancelling writes nothing', async () => {
+	test('exports to a local file on desktop without waiting on a remote window default, to that default on the web, and cancelling writes nothing', async () => {
 		const writes: { path: string; content: string }[] = [];
 		const defaultPathSchemes: (string | undefined)[] = [];
 		const dialogs: { defaultUri: string | undefined; availableFileSystems: readonly string[] | undefined }[] = [];
 		const choices: (URI | undefined)[] = [undefined, URI.file('/home/me/daily-review.automation.md')];
+		const windowDefault = URI.from({ scheme: 'vscode-vfs', authority: 'github', path: '/microsoft/vscode' });
 		const fileService = new class extends mock<IFileService>() {
 			override async writeFile(resource: URI, buffer: VSBuffer): Promise<IFileStatWithMetadata> {
 				writes.push({ path: resource.path, content: buffer.toString() });
@@ -4337,8 +4339,12 @@ suite('AutomationsCardsWidget', () => {
 		instantiationService.stub(IFileDialogService, new class extends mock<IFileDialogService>() {
 			override defaultFilePath(scheme?: string): Promise<URI> {
 				defaultPathSchemes.push(scheme);
-				// The window's GitHub repository resolves its default folder over the network, which can take a minute.
-				return scheme === Schemas.file ? Promise.resolve(URI.file('/home/me')) : new Promise<URI>(() => { });
+				if (scheme === Schemas.file) {
+					return Promise.resolve(URI.file('/home/me'));
+				}
+				// The window's GitHub repository resolves its default folder over the network, which can take a minute. The
+				// desktop never waits for it; the web can't save on this computer, so it uses that folder once it resolves.
+				return isWeb ? Promise.resolve(windowDefault) : new Promise<URI>(() => { });
 			}
 
 			override async showSaveDialog(options: ISaveDialogOptions): Promise<URI | undefined> {
@@ -4356,10 +4362,12 @@ suite('AutomationsCardsWidget', () => {
 			const blueprint = parseAutomationBlueprint(write.content);
 			return { path: write.path, name: blueprint.name, prompt: blueprint.prompt, schedule: blueprint.schedule.interval };
 		});
-		const localDialog = { defaultUri: 'file:///home/me/daily-review.automation.md', availableFileSystems: [Schemas.file] };
+		const dialog = isWeb
+			? { defaultUri: 'vscode-vfs://github/microsoft/vscode/daily-review.automation.md', availableFileSystems: undefined }
+			: { defaultUri: 'file:///home/me/daily-review.automation.md', availableFileSystems: [Schemas.file] };
 		assert.deepStrictEqual({ defaultPathSchemes, dialogs, writesAfterCancel, exported, errors: dialogService.errors }, {
-			defaultPathSchemes: [Schemas.file, Schemas.file],
-			dialogs: [localDialog, localDialog],
+			defaultPathSchemes: isWeb ? [undefined, undefined] : [Schemas.file, Schemas.file],
+			dialogs: [dialog, dialog],
 			writesAfterCancel: 0,
 			exported: [{ path: '/home/me/daily-review.automation.md', name: 'Daily review', prompt: 'Review the workspace', schedule: 'hourly' }],
 			errors: [],
